@@ -18,6 +18,12 @@ public record SensorInferenceResult
 
     /// <summary>Tên hoặc phiên bản mô hình thực thi suy luận.</summary>
     public string ModelSource { get; init; } = string.Empty;
+
+    /// <summary>Nhãn thô trả về từ ONNX (0 = Không cháy, 1 = Cháy).</summary>
+    public int RawLabel { get; init; }
+
+    /// <summary>Xác suất lớp cháy (prob_1) trả về từ mô hình.</summary>
+    public float FireProbability { get; init; }
 }
 
 /// <summary>

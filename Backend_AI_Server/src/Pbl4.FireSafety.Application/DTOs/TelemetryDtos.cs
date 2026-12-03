@@ -34,12 +34,19 @@ public record TelemetryPayloadDto
     /// <summary>Timestamp UNIX (giây) từ thiết bị Edge (dùng để phát hiện gói tin trễ).</summary>
     public long? EdgeTimestamp { get; init; }
 
-    /// <summary>Lưu các trường JSON đặt tên biến thể (VD: temp_c, humidity_pct, mq_gas_ppm) để chuẩn hóa.</summary>
+    /// <summary>Lưu các trường JSON đặt tên biến thể từ Edge (temp_c, humidity_pct, gas_smoke_ppm, co_ppm, aqi_ppm) để chuẩn hóa.</summary>
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? ExtensionData { get; init; }
 
     /// <summary>
-    /// Chuẩn hóa các tên trường JSON biến thể từ firmware/simulator về chuẩn chung của DTO.
+    /// Đầu vào khí gas chuẩn hóa cho mô hình Random Forest: Math.Max(gas_smoke_ppm, co_ppm).
+    /// </summary>
+    [JsonIgnore]
+    public float MqGasPpm => Math.Max(Gas, Co);
+
+    /// <summary>
+    /// Chuẩn hóa các tên trường JSON từ Edge ESP32-S3 (temp_c, humidity_pct, gas_smoke_ppm, co_ppm, aqi_ppm)
+    /// và các biến thể cũ về chuẩn chung của DTO.
     /// </summary>
     public TelemetryPayloadDto WithNormalizedAliases()
     {
@@ -52,9 +59,10 @@ public record TelemetryPayloadDto
         {
             Temp = Temp == 0f ? ReadFloatAlias("temp_c") ?? Temp : Temp,
             Humidity = Humidity == 0f ? ReadFloatAlias("humidity_pct", "hum") ?? Humidity : Humidity,
-            Gas = Gas == 0f ? ReadFloatAlias("mq_gas_ppm", "gas_ppm") ?? Gas : Gas,
+            Gas = Gas == 0f ? ReadFloatAlias("gas_smoke_ppm", "mq_gas_ppm", "gas_ppm") ?? Gas : Gas,
             Smoke = Smoke == 0f ? ReadFloatAlias("smoke_ppm") ?? Smoke : Smoke,
-            Co = Co == 0f ? ReadFloatAlias("co_ppm") ?? Co : Co
+            Co = Co == 0f ? ReadFloatAlias("co_ppm") ?? Co : Co,
+            Aqi = Aqi == 0f ? ReadFloatAlias("aqi_ppm") ?? Aqi : Aqi
         };
     }
 
@@ -78,19 +86,24 @@ public record TelemetryPayloadDto
 
 /// <summary>
 /// Data Transfer Object nhận kết quả phân tích thị giác từ AI Server qua MQTT topic pbl4/vision.
+/// Quy ước yolo_class: 0 = None, 1 = Fire, 2 = Smoke; bbox_area chuẩn hóa 0.0 - 1.0.
 /// </summary>
 public record VisionPayloadDto
 {
     /// <summary>Device ID đồng bộ với Edge &amp; Telemetry (VD: "esp32-s3-001").</summary>
     public string DeviceId { get; init; } = string.Empty;
 
-    /// <summary>Chỉ số lớp YOLOv8 phát hiện được (VD: 0 = Fire, 1 = Smoke).</summary>
+    /// <summary>Chỉ số lớp YOLOv8 phát hiện được (0 = None, 1 = Fire, 2 = Smoke).</summary>
     public int YoloClass { get; init; }
+
+    /// <summary>Nhãn hiển thị của yolo_class (None / Fire / Smoke).</summary>
+    [JsonIgnore]
+    public string YoloClassLabel => YoloVisionClassExtensions.ToDisplayLabel(YoloClass);
 
     /// <summary>Độ tin cậy YOLOv8 (0.0 - 1.0).</summary>
     public float YoloConf { get; init; }
 
-    /// <summary>Diện tích bounding box đối tượng phát hiện (pixel²).</summary>
+    /// <summary>Tỷ lệ diện tích bounding box chuẩn hóa theo khung hình (0.0 - 1.0).</summary>
     public float BboxArea { get; init; }
 
     /// <summary>Cờ xác nhận có phát hiện đối tượng hay không.</summary>
@@ -108,6 +121,14 @@ public record TelemetryBroadcastDto
     public float Gas { get; init; }
     public float Co { get; init; }
     public float Temp { get; init; }
+    public float Humidity { get; init; }
+    public float Aqi { get; init; }
+
+    /// <summary>Mã lớp YOLO hiện tại (0 = None, 1 = Fire, 2 = Smoke).</summary>
+    public int YoloClass { get; init; }
+
+    /// <summary>Nhãn lớp YOLO hiện tại ("None", "Fire", "Smoke").</summary>
+    public string YoloClassLabel { get; init; } = "None";
 
     /// <summary>Kết quả phân loại từ Fusion Decision Matrix (0-4).</summary>
     public int Class { get; init; }

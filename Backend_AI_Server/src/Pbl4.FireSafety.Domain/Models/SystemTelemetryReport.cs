@@ -39,6 +39,12 @@ public record AiInferenceResult
 
     [JsonPropertyName("yolo_smoke_conf")]
     public double YoloSmokeConfidence { get; init; } = 0.0;
+
+    [JsonPropertyName("yolo_class")]
+    public int YoloClass { get; init; } = 0;
+
+    [JsonPropertyName("yolo_class_label")]
+    public string YoloClassLabel { get; init; } = "None";
 }
 
 /// <summary>
@@ -60,4 +66,7 @@ public record SensorMetrics
 
     [JsonPropertyName("co_mq7")]
     public double CoMq7 { get; init; } = 12.4;
+
+    [JsonPropertyName("aqi_ppm")]
+    public double AqiPpm { get; init; } = 0.0;
 }

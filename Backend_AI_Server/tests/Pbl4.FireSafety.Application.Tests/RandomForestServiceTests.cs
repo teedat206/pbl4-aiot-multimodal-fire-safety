@@ -110,32 +110,87 @@ public class RandomForestServiceTests
         // Assert model thật đã được tìm thấy và nạp thành công từ Backend_AI_Server/models/rf_model.onnx
         Assert.True(realService.IsModelLoaded);
 
-        // Act: kiểm tra inference an toàn & nguy hiểm kết hợp dữ liệu cảm biến + pbl4/vision (không fallback)
+        // Act: kiểm tra inference an toàn & cháy sớm với tham số chuẩn hóa [yolo_class, yolo_conf, bbox_area, temp, humidity, mqGasPpm]
         var safeResult = realService.Predict(
-            smoke: 0f, gas: 0f, co: 0f, temp: 28f, humidity: 72f, aqi: 4f,
+            smoke: 0f, gas: 0f, co: 0f, temp: 28f, humidity: 62f, aqi: 4f,
             detected: false, yoloClass: 0, yoloConf: 0f, bboxArea: 0f);
         var dangerResult = realService.Predict(
-            smoke: 800f, gas: 800f, co: 200f, temp: 60f, humidity: 25f, aqi: 300f,
-            detected: true, yoloClass: 0, yoloConf: 0.85f, bboxArea: 14200f);
+            smoke: 0f, gas: 720f, co: 120f, temp: 34f, humidity: 58f, aqi: 300f,
+            detected: true, yoloClass: 1, yoloConf: 0.52f, bboxArea: 0.035f);
 
         // Assert
         Assert.Equal("ONNX-RandomForest", safeResult.ModelSource);
+        Assert.Equal(0, safeResult.RawLabel);
         Assert.Equal(FireRiskClass.Safe, safeResult.RiskClass);
         Assert.Equal("ONNX-RandomForest", dangerResult.ModelSource);
+        Assert.Equal(1, dangerResult.RawLabel);
         Assert.True((int)dangerResult.RiskClass >= (int)FireRiskClass.MediumRisk);
-        Assert.Contains(logs, msg => msg.StartsWith("[FUSION] Sensor(") && msg.Contains("YOLO(Detected=") && msg.Contains("=> RF_Result: Label="));
+        Assert.Contains(logs, msg => msg.StartsWith("[FUSION] Sensor(") && msg.Contains("YOLO(Class=") && msg.Contains("=> RF_Result: Label="));
+    }
+
+    [Fact]
+    public async Task Predict_WithRealOnnxModel_VerifiesFakePhoneFireAndEarlyBoxFireVectors()
+    {
+        // Arrange
+        var options = Microsoft.Extensions.Options.Options.Create(new AiModelOptions
+        {
+            RandomForestOnnxPath = "models/rf_model.onnx",
+            EnableHotReload = false
+        });
+
+        using var realService = new RandomForestOnnxService(
+            new XunitLogger<RandomForestOnnxService>(_output),
+            options);
+
+        await realService.StartAsync(CancellationToken.None);
+        Assert.True(realService.IsModelLoaded);
+
+        // Vector 1: Ảnh lửa giả trên điện thoại [1f, 0.88f, 0.12f, 28.0f, 62.0f, 310.0f] -> kỳ vọng 0
+        var fakeFireResult = realService.Predict(
+            smoke: 0f,
+            gas: 310.0f,
+            co: 0f,
+            temp: 28.0f,
+            humidity: 62.0f,
+            aqi: 999f, // xác nhận aqi_ppm không làm nhiễu đầu vào ONNX
+            detected: true,
+            yoloClass: 1,
+            yoloConf: 0.88f,
+            bboxArea: 0.12f);
+
+        // Vector 2: Cháy sớm trong hộp mô hình [1f, 0.52f, 0.035f, 34.0f, 58.0f, 720.0f] -> kỳ vọng 1
+        var earlyFireResult = realService.Predict(
+            smoke: 0f,
+            gas: 720.0f,
+            co: 0f,
+            temp: 34.0f,
+            humidity: 58.0f,
+            aqi: 10f,
+            detected: true,
+            yoloClass: 1,
+            yoloConf: 0.52f,
+            bboxArea: 0.035f);
+
+        // Assert
+        Assert.Equal("ONNX-RandomForest", fakeFireResult.ModelSource);
+        Assert.Equal(0, fakeFireResult.RawLabel);
+        Assert.Equal(FireRiskClass.Safe, fakeFireResult.RiskClass);
+
+        Assert.Equal("ONNX-RandomForest", earlyFireResult.ModelSource);
+        Assert.Equal(1, earlyFireResult.RawLabel);
+        Assert.True(earlyFireResult.FireProbability >= 0.5f);
     }
 
     [Fact]
     public void VisionPayloadDto_DeserializesSnakeCaseJsonFromAiServer()
     {
-        // Arrange: đúng format JSON do AI Server bắn lên topic pbl4/vision
+        // Arrange: đúng format JSON mới chuẩn hóa do AI Server bắn lên topic pbl4/vision
         const string json = """
             {
               "device_id": "esp32-s3-001",
-              "yolo_class": 0,
-              "yolo_conf": 0.85,
-              "bbox_area": 14200,
+              "yolo_class": 1,
+              "yolo_conf": 0.7854,
+              "bbox_area": 0.08421,
               "detected": true
             }
             """;
@@ -152,17 +207,29 @@ public class RandomForestServiceTests
         // Assert
         Assert.NotNull(dto);
         Assert.Equal("esp32-s3-001", dto!.DeviceId);
-        Assert.Equal(0, dto.YoloClass);
-        Assert.Equal(0.85f, dto.YoloConf);
-        Assert.Equal(14200f, dto.BboxArea);
+        Assert.Equal(1, dto.YoloClass);
+        Assert.Equal("Fire", dto.YoloClassLabel);
+        Assert.Equal(0.7854f, dto.YoloConf);
+        Assert.Equal(0.08421f, dto.BboxArea);
         Assert.True(dto.Detected);
+        Assert.Equal("None", YoloVisionClassExtensions.ToDisplayLabel(0));
+        Assert.Equal("Fire", YoloVisionClassExtensions.ToDisplayLabel(1));
+        Assert.Equal("Smoke", YoloVisionClassExtensions.ToDisplayLabel(2));
     }
 
     [Fact]
-    public void TelemetryPayloadDto_WithNormalizedAliases_ParsesTempCHumidityPctAndMqGasPpm()
+    public void TelemetryPayloadDto_WithNormalizedAliases_ParsesFiveEsp32FieldsAndComputesMqGasPpm()
     {
-        // Arrange: đúng format JSON thực tế nhận được trên topic pbl4/telemetry
-        const string json = """{"temp_c":30.2,"humidity_pct":76.8,"mq_gas_ppm":501.3}""";
+        // Arrange: đúng 5 trường cảm biến từ Edge ESP32-S3 trên topic pbl4/telemetry
+        const string json = """
+            {
+              "temp_c": 30.2,
+              "humidity_pct": 76.8,
+              "gas_smoke_ppm": 501.3,
+              "co_ppm": 640.5,
+              "aqi_ppm": 115.0
+            }
+            """;
 
         var options = new JsonSerializerOptions
         {
@@ -178,5 +245,8 @@ public class RandomForestServiceTests
         Assert.Equal(30.2f, dto!.Temp);
         Assert.Equal(76.8f, dto.Humidity);
         Assert.Equal(501.3f, dto.Gas);
+        Assert.Equal(640.5f, dto.Co);
+        Assert.Equal(115.0f, dto.Aqi);
+        Assert.Equal(640.5f, dto.MqGasPpm);
     }
 }

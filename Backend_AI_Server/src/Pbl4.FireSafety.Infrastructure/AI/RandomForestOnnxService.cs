@@ -362,30 +362,33 @@ public class RandomForestOnnxService : IRandomForestService, IHostedService, IDi
         var detectedClassCount = 0;
         var rawProbabilities = new float[5];
 
-        // Duyệt các output của ONNX (thường có label và probabilities)
+        // Duyệt các output của ONNX (zipmap=False: Output 0 = label Int64, Output 1 = probabilities float[1, 2])
         foreach (var result in results)
         {
-            // Trường hợp 1: Output dạng nhãn dự đoán (int64)
+            // Output 0: nhãn dự đoán (int64 hoặc int32)
             if (result.Value is Tensor<long> labelTensor)
             {
                 rawLabel = (int)labelTensor.GetValue(0);
             }
-            // Trường hợp 2: Output dạng nhãn int32
             else if (result.Value is Tensor<int> labelInt32Tensor)
             {
                 rawLabel = labelInt32Tensor.GetValue(0);
             }
-            // Trường hợp 3: Output dạng mảng xác suất DenseTensor<float>
+            // Output 1: mảng xác suất Tensor<float> shape [1, 2] khi zipmap=False
             else if (result.Value is Tensor<float> probTensor)
             {
-                detectedClassCount = (int)probTensor.Length;
+                detectedClassCount = probTensor.Rank == 2
+                    ? probTensor.Dimensions[1]
+                    : (int)probTensor.Length;
                 var length = Math.Min(5, detectedClassCount);
                 for (var i = 0; i < length; i++)
                 {
-                    rawProbabilities[i] = probTensor.GetValue(i);
+                    rawProbabilities[i] = probTensor.Rank == 2
+                        ? probTensor[0, i]
+                        : probTensor.GetValue(i);
                 }
             }
-            // Trường hợp 4: Output của Scikit-Learn dạng Sequence of Maps (IDictionary)
+            // Fallback tương thích mô hình cũ dùng ZipMap (Sequence of Maps)
             else if (result.Value is IEnumerable<IDictionary<long, float>> mapSeq)
             {
                 var firstMap = mapSeq.FirstOrDefault();
@@ -407,21 +410,27 @@ public class RandomForestOnnxService : IRandomForestService, IHostedService, IDi
         var fireProbability = detectedClassCount == 2
             ? rawProbabilities[1]
             : (rawProbabilities.Any(p => p > 0) ? rawProbabilities[Math.Clamp(rawLabel, 0, 4)] : 0.85f);
+        var mqGasPpm = Math.Max(gas, co);
+        var effectiveYoloClass = detected ? yoloClass : (int)YoloVisionClass.None;
+        var yoloLabel = YoloVisionClassExtensions.ToDisplayLabel(effectiveYoloClass);
 
         _logger.LogInformation(
-            "[FUSION] Sensor(T={Temp:F1}, H={Humidity:F1}, Gas={Gas:F1}, Smoke={Smoke:F1}, CO={Co:F1}, AQI={Aqi:F1}) | YOLO(Detected={Detected}, Conf={YoloConf:F2}) => RF_Result: Label={Label} (Prob={Prob:F2})",
+            "[FUSION] Sensor(T={Temp:F1}, H={Humidity:F1}, Gas={Gas:F1}, CO={Co:F1}, MqGas={MqGas:F1}, AQI={Aqi:F1}) | YOLO(Class={YoloClass} [{YoloLabel}], Detected={Detected}, Conf={YoloConf:F2}, Area={BboxArea:F4}) => RF_Result: Label={Label} (Prob={Prob:F2})",
             temp,
             humidity,
             gas,
-            smoke,
             co,
+            mqGasPpm,
             aqi,
+            effectiveYoloClass,
+            yoloLabel,
             detected,
             detected ? yoloConf : 0f,
+            detected ? bboxArea : 0f,
             rawLabel,
             fireProbability);
 
-        // Quy đổi đầu ra nhị phân (2 class: 0 = An toàn, 1 = Nguy cơ cháy) sang thang 5 cấp độ của hệ thống
+        // Quy đổi đầu ra nhị phân (2 class: 0 = Không cháy, 1 = Cháy) sang thang 5 cấp độ của hệ thống
         if (detectedClassCount == 2)
         {
             return MapBinaryOutputToRiskResult(rawLabel, rawProbabilities[0], rawProbabilities[1]);
@@ -443,7 +452,9 @@ public class RandomForestOnnxService : IRandomForestService, IHostedService, IDi
             RiskClass = (FireRiskClass)predictedClass,
             Confidence = confidence,
             Probabilities = rawProbabilities,
-            ModelSource = "ONNX-RandomForest"
+            ModelSource = "ONNX-RandomForest",
+            RawLabel = rawLabel,
+            FireProbability = fireProbability
         };
     }
 
@@ -460,19 +471,24 @@ public class RandomForestOnnxService : IRandomForestService, IHostedService, IDi
         float yoloConf,
         float bboxArea)
     {
-        // Mô hình 6 đặc trưng kết hợp dữ liệu thị giác (pbl4/vision) + cảm biến (pbl4/telemetry):
-        // [0] detected (0/1), [1] yolo_conf, [2] bbox_area, [3] temp, [4] humidity, [5] gas/smoke/aqi
-        var gasOrAirFeature = gas > 0f ? gas : (smoke > 0f ? smoke : aqi);
+        // Chuẩn hóa khí gas cho Random Forest: Math.Max(gas_smoke_ppm, co_ppm); KHÔNG đưa aqi_ppm vào ONNX
+        var mqGasPpm = Math.Max(gas, co);
+        var effectiveYoloClass = detected ? yoloClass : (int)YoloVisionClass.None;
+        var effectiveYoloConf = detected ? yoloConf : 0f;
+        var effectiveBboxArea = detected ? bboxArea : 0f;
+
+        // Thứ tự chuẩn 6 cột của rf_model.onnx mới:
+        // [ (float)yolo_class, yolo_conf, bbox_area, temp_c, humidity_pct, mqGasPpm ]
         var baseFeatures = expectedFeatureCount <= 4
             ? new[] { smoke, gas, co, temp }
             : new[]
             {
-                detected ? 1f : (yoloClass > 0 ? 1f : 0f),
-                detected ? yoloConf : 0f,
-                detected ? bboxArea : 0f,
+                (float)effectiveYoloClass,
+                effectiveYoloConf,
+                effectiveBboxArea,
                 temp,
                 humidity,
-                gasOrAirFeature
+                mqGasPpm
             };
 
         if (baseFeatures.Length == expectedFeatureCount)
@@ -519,7 +535,9 @@ public class RandomForestOnnxService : IRandomForestService, IHostedService, IDi
             RiskClass = mappedClass,
             Confidence = confidence,
             Probabilities = mappedProbs,
-            ModelSource = "ONNX-RandomForest"
+            ModelSource = "ONNX-RandomForest",
+            RawLabel = rawLabel,
+            FireProbability = fireProb
         };
     }
 

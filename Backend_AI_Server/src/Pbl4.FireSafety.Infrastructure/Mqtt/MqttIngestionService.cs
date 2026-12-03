@@ -417,8 +417,7 @@ public class MqttIngestionService : BackgroundService
             yoloConf: visionDto.YoloConf,
             bboxArea: visionDto.BboxArea);
 
-        float fireConf = visionDto.Detected && visionDto.YoloClass != 1 ? visionDto.YoloConf : 0f;
-        float smokeConf = visionDto.Detected && visionDto.YoloClass == 1 ? visionDto.YoloConf : 0f;
+        var (effectiveYoloClass, yoloClassLabel, fireConf, smokeConf) = ExtractVisionMetrics(visionDto);
 
         var fusionResult = _fusionService.Evaluate(
             sensorAiResult.RiskClass,
@@ -439,7 +438,8 @@ public class MqttIngestionService : BackgroundService
                     Humidity = cachedSensor.Humidity,
                     GasMq2 = cachedSensor.Gas,
                     SmokeMq135 = cachedSensor.Smoke,
-                    CoMq7 = cachedSensor.Co
+                    CoMq7 = cachedSensor.Co,
+                    AqiPpm = cachedSensor.Aqi
                 }
                 : (latest?.Sensors ?? new SensorMetrics()),
             AiResult = new AiInferenceResult
@@ -447,15 +447,18 @@ public class MqttIngestionService : BackgroundService
                 PredictedClass = (int)fusionResult.FinalClass,
                 ClassLabel = fusionResult.ClassLabel,
                 YoloFireConfidence = fireConf,
-                YoloSmokeConfidence = smokeConf
+                YoloSmokeConfidence = smokeConf,
+                YoloClass = effectiveYoloClass,
+                YoloClassLabel = yoloClassLabel
             }
         });
 
         _logger.LogInformation(
-            "Đã nhận Vision từ [{DeviceId}] | Detected={Detected}, YoloClass={YoloClass}, Conf={Conf:P0}, Area={Area} => RF={RfClass} ({RfConf:P0}) | FUSION={FinalClass}",
+            "Đã nhận Vision từ [{DeviceId}] | Detected={Detected}, YoloClass={YoloClass} ({YoloLabel}), Conf={Conf:P0}, Area={Area:F4} => RF={RfClass} ({RfConf:P0}) | FUSION={FinalClass}",
             deviceId,
             visionDto.Detected,
-            visionDto.YoloClass,
+            effectiveYoloClass,
+            yoloClassLabel,
             visionDto.YoloConf,
             visionDto.BboxArea,
             sensorAiResult.RiskClass,
@@ -527,6 +530,21 @@ public class MqttIngestionService : BackgroundService
         }
     }
 
+    private static (int YoloClass, string YoloLabel, float FireConf, float SmokeConf) ExtractVisionMetrics(VisionPayloadDto? vision)
+    {
+        if (vision == null || !vision.Detected)
+        {
+            return ((int)YoloVisionClass.None, "None", 0f, 0f);
+        }
+
+        // Quy ước mới: 0 = None, 1 = Fire, 2 = Smoke
+        float fireConf = vision.YoloClass == (int)YoloVisionClass.Fire ? vision.YoloConf : 0f;
+        float smokeConf = vision.YoloClass == (int)YoloVisionClass.Smoke ? vision.YoloConf : 0f;
+        string yoloLabel = YoloVisionClassExtensions.ToDisplayLabel(vision.YoloClass);
+
+        return (vision.YoloClass, yoloLabel, fireConf, smokeConf);
+    }
+
     private VisionPayloadDto? GetFreshVisionOrReset(string deviceId, DateTime utcNow)
     {
         if (!_latestVisionByDevice.TryGetValue(deviceId, out var visionEntry))
@@ -536,10 +554,11 @@ public class MqttIngestionService : BackgroundService
 
         if (utcNow - visionEntry.ReceivedUtc > VisionFreshnessWindow)
         {
-            // Tự động reset detected = false nếu quá 5 giây không có gói vision mới
+            // Tự động reset về trạng thái mặc định (0 = None, detected = false) nếu quá 5 giây không có gói vision mới
             var resetVision = visionEntry.Payload with
             {
                 Detected = false,
+                YoloClass = (int)YoloVisionClass.None,
                 YoloConf = 0f,
                 BboxArea = 0f
             };
@@ -555,7 +574,16 @@ public class MqttIngestionService : BackgroundService
         var utcNow = DateTime.UtcNow;
         _latestTelemetryByDevice[payload.DeviceId] = (payload, utcNow);
 
-        // Lấy kết quả Vision mới nhất (tự reset detected = false nếu quá 5s) để ghép với cảm biến đưa vào rf_model.onnx
+        // Cảnh báo chất lượng không khí riêng từ MQ-135 (aqi_ppm không đưa vào ONNX)
+        if (payload.Aqi >= 150f)
+        {
+            _logger.LogWarning(
+                "🌫️ [AQI] Chất lượng không khí kém từ [{DeviceId}]: AQI={Aqi:F1} ppm",
+                payload.DeviceId,
+                payload.Aqi);
+        }
+
+        // Lấy kết quả Vision mới nhất (tự reset về 0 = None nếu quá 5s) để ghép với cảm biến đưa vào rf_model.onnx
         var freshVision = GetFreshVisionOrReset(payload.DeviceId, utcNow);
 
         // 1. Thực thi suy luận AI Random Forest (ONNX) kết hợp cảm biến + thị giác
@@ -567,21 +595,26 @@ public class MqttIngestionService : BackgroundService
             payload.Humidity,
             payload.Aqi,
             detected: freshVision?.Detected ?? false,
-            yoloClass: freshVision?.YoloClass ?? 0,
+            yoloClass: freshVision?.YoloClass ?? (int)YoloVisionClass.None,
             yoloConf: freshVision?.YoloConf ?? 0f,
             bboxArea: freshVision?.BboxArea ?? 0f);
 
-        // Lấy lại confidences thị giác từ pbl4/vision tươi hoặc frame gần nhất (nếu có)
+        // Lấy lại lớp & confidences thị giác từ pbl4/vision tươi hoặc frame gần nhất (nếu có)
+        int effectiveYoloClass;
+        string yoloClassLabel;
         double yoloFireConf;
         double yoloSmokeConf;
         if (freshVision != null)
         {
-            yoloFireConf = freshVision.Detected && freshVision.YoloClass != 1 ? freshVision.YoloConf : 0.0;
-            yoloSmokeConf = freshVision.Detected && freshVision.YoloClass == 1 ? freshVision.YoloConf : 0.0;
+            (effectiveYoloClass, yoloClassLabel, var fireF, var smokeF) = ExtractVisionMetrics(freshVision);
+            yoloFireConf = fireF;
+            yoloSmokeConf = smokeF;
         }
         else
         {
             var latestReport = _telemetryStore.GetLatest();
+            effectiveYoloClass = latestReport?.AiResult.YoloClass ?? (int)YoloVisionClass.None;
+            yoloClassLabel = latestReport?.AiResult.YoloClassLabel ?? "None";
             yoloFireConf = latestReport?.AiResult.YoloFireConfidence ?? 0.0;
             yoloSmokeConf = latestReport?.AiResult.YoloSmokeConfidence ?? 0.0;
         }
@@ -606,7 +639,9 @@ public class MqttIngestionService : BackgroundService
                 PredictedClass = (int)finalRiskClass,
                 ClassLabel = fusionResult.ClassLabel,
                 YoloFireConfidence = yoloFireConf,
-                YoloSmokeConfidence = yoloSmokeConf
+                YoloSmokeConfidence = yoloSmokeConf,
+                YoloClass = effectiveYoloClass,
+                YoloClassLabel = yoloClassLabel
             },
             Sensors = new SensorMetrics
             {
@@ -614,7 +649,8 @@ public class MqttIngestionService : BackgroundService
                 Humidity = payload.Humidity,
                 GasMq2 = payload.Gas,
                 SmokeMq135 = payload.Smoke,
-                CoMq7 = payload.Co
+                CoMq7 = payload.Co,
+                AqiPpm = payload.Aqi
             }
         });
 
@@ -702,6 +738,10 @@ public class MqttIngestionService : BackgroundService
                 Gas = payload.Gas,
                 Co = payload.Co,
                 Temp = payload.Temp,
+                Humidity = payload.Humidity,
+                Aqi = payload.Aqi,
+                YoloClass = effectiveYoloClass,
+                YoloClassLabel = yoloClassLabel,
                 Class = (int)finalRiskClass,
                 ClassLabel = fusionResult.ClassLabel,
                 TimestampUtc = utcNow
