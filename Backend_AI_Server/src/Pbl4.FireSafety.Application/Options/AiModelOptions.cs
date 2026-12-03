@@ -23,6 +23,17 @@ public sealed class AiModelOptions
     public float YoloIouThreshold { get; set; } = 0.45f;
 
     /// <summary>
+    /// Ngưỡng xác suất cháy tối thiểu (prob_1) để Random Forest phân loại Label = 1 (Cháy).
+    /// Mặc định 0.50f theo chuẩn scikit-learn; có thể hạ xuống 0.40f - 0.45f khi demo hộp mô hình nhỏ.
+    /// </summary>
+    public float RfFireThreshold { get; set; } = 0.50f;
+
+    /// <summary>
+    /// Bật log chẩn đoán chi tiết vector đầu vào [1x6] và xác suất thô trước khi áp ngưỡng phân loại RF.
+    /// </summary>
+    public bool EnableRfDiagnosticLogging { get; set; } = false;
+
+    /// <summary>
     /// Bật cơ chế Hot-Reload: tự động nạp lại model ONNX khi file thay đổi
     /// mà không cần khởi động lại Server (dùng FileSystemWatcher).
     /// </summary>

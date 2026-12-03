@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -406,13 +407,33 @@ public class RandomForestOnnxService : IRandomForestService, IHostedService, IDi
             }
         }
 
-        // Ghi log 1 dòng tổng hợp Sensor Fusion ngay sau khi chạy rf_model.onnx (phục vụ theo dõi test & bảo vệ)
+        // Ghi log chẩn đoán & 1 dòng tổng hợp Sensor Fusion ngay sau khi chạy rf_model.onnx
+        var hasBinaryProbabilities = detectedClassCount == 2 && (rawProbabilities[0] > 0f || rawProbabilities[1] > 0f);
         var fireProbability = detectedClassCount == 2
             ? rawProbabilities[1]
             : (rawProbabilities.Any(p => p > 0) ? rawProbabilities[Math.Clamp(rawLabel, 0, 4)] : 0.85f);
+        var rfThreshold = Math.Clamp(_options.RfFireThreshold, 0.01f, 0.99f);
+        var effectiveLabel = detectedClassCount == 2
+            ? (hasBinaryProbabilities ? (fireProbability >= rfThreshold ? 1 : 0) : rawLabel)
+            : Math.Clamp(rawLabel, 0, 4);
+
         var mqGasPpm = Math.Max(gas, co);
         var effectiveYoloClass = detected ? yoloClass : (int)YoloVisionClass.None;
         var yoloLabel = YoloVisionClassExtensions.ToDisplayLabel(effectiveYoloClass);
+
+        if (_options.EnableRfDiagnosticLogging)
+        {
+            _logger.LogInformation(
+                "[RF-DIAG] {InputName}[1x{Count}]=[{Vector}] | RawONNX(Label={RawLabel}, P0={P0:F4}, P1={P1:F4}) | RfFireThreshold={Threshold:F2} => FinalLabel={FinalLabel}",
+                inputName,
+                expectedFeatureCount,
+                string.Join(", ", inputValues.Select(v => v.ToString("F4", CultureInfo.InvariantCulture))),
+                rawLabel,
+                rawProbabilities[0],
+                rawProbabilities[1],
+                rfThreshold,
+                effectiveLabel);
+        }
 
         _logger.LogInformation(
             "[FUSION] Sensor(T={Temp:F1}, H={Humidity:F1}, Gas={Gas:F1}, CO={Co:F1}, MqGas={MqGas:F1}, AQI={Aqi:F1}) | YOLO(Class={YoloClass} [{YoloLabel}], Detected={Detected}, Conf={YoloConf:F2}, Area={BboxArea:F4}) => RF_Result: Label={Label} (Prob={Prob:F2})",
@@ -427,13 +448,13 @@ public class RandomForestOnnxService : IRandomForestService, IHostedService, IDi
             detected,
             detected ? yoloConf : 0f,
             detected ? bboxArea : 0f,
-            rawLabel,
+            effectiveLabel,
             fireProbability);
 
         // Quy đổi đầu ra nhị phân (2 class: 0 = Không cháy, 1 = Cháy) sang thang 5 cấp độ của hệ thống
         if (detectedClassCount == 2)
         {
-            return MapBinaryOutputToRiskResult(rawLabel, rawProbabilities[0], rawProbabilities[1]);
+            return MapBinaryOutputToRiskResult(effectiveLabel, rawProbabilities[0], rawProbabilities[1]);
         }
 
         // Mô hình 5 class chuẩn [0..4]

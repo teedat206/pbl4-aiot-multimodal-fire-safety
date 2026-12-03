@@ -249,4 +249,56 @@ public class RandomForestServiceTests
         Assert.Equal(115.0f, dto.Aqi);
         Assert.Equal(640.5f, dto.MqGasPpm);
     }
+
+    [Fact]
+    public async Task Predict_DiagnosticLoggingAndCustomRfFireThreshold_WorkAsConfigured()
+    {
+        // Arrange: dùng mức ngưỡng mặc định 0.50 và mức hạ demo box nhỏ 0.45
+        var defaultLogs = new List<string>();
+        var defaultService = new RandomForestOnnxService(
+            new XunitLogger<RandomForestOnnxService>(_output, defaultLogs),
+            Microsoft.Extensions.Options.Options.Create(new AiModelOptions
+            {
+                RandomForestOnnxPath = "models/rf_model.onnx",
+                RfFireThreshold = 0.50f,
+                EnableRfDiagnosticLogging = true,
+                EnableHotReload = false
+            }));
+
+        var demoLogs = new List<string>();
+        var demoService = new RandomForestOnnxService(
+            new XunitLogger<RandomForestOnnxService>(_output, demoLogs),
+            Microsoft.Extensions.Options.Options.Create(new AiModelOptions
+            {
+                RandomForestOnnxPath = "models/rf_model.onnx",
+                RfFireThreshold = 0.40f,
+                EnableRfDiagnosticLogging = true,
+                EnableHotReload = false
+            }));
+
+        await defaultService.StartAsync(CancellationToken.None);
+        await demoService.StartAsync(CancellationToken.None);
+
+        // Act: mô phỏng ca thực tế T=54.5, YOLO Class=1 (Fire), Conf=0.55, Area=0.0811
+        var defaultResult = defaultService.Predict(
+            smoke: 0f, gas: 450f, co: 0f, temp: 54.5f, humidity: 60f, aqi: 0f,
+            detected: true, yoloClass: 1, yoloConf: 0.55f, bboxArea: 0.0811f);
+        var demoResult = demoService.Predict(
+            smoke: 0f, gas: 450f, co: 0f, temp: 54.5f, humidity: 60f, aqi: 0f,
+            detected: true, yoloClass: 1, yoloConf: 0.55f, bboxArea: 0.0811f);
+
+        // Assert
+        Assert.Contains(defaultLogs, m => m.StartsWith("[RF-DIAG] float_input[1x6]=[") && m.Contains("RfFireThreshold=0.50"));
+        Assert.Contains(demoLogs, m => m.StartsWith("[RF-DIAG] float_input[1x6]=[") && m.Contains("RfFireThreshold=0.40"));
+        Assert.Equal(defaultResult.FireProbability, demoResult.FireProbability);
+        if (defaultResult.FireProbability >= 0.40f && defaultResult.FireProbability < 0.50f)
+        {
+            Assert.Equal(0, defaultResult.RawLabel);
+            Assert.Equal(1, demoResult.RawLabel);
+            Assert.NotEqual(FireRiskClass.Safe, demoResult.RiskClass);
+        }
+
+        defaultService.Dispose();
+        demoService.Dispose();
+    }
 }
