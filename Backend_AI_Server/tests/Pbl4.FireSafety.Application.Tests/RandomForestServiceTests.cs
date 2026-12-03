@@ -323,14 +323,17 @@ public class RandomForestServiceTests
     }
 
     [Theory]
-    [InlineData(0, FireRiskClass.Safe, 0, false, 0f, 28f, 120f, 0)]             // Level 0: An toàn
-    [InlineData(0, FireRiskClass.Safe, 0, false, 0f, 42f, 200f, 1)]             // Level 1: Nhiệt độ cao bất thường (>= 40°C)
-    [InlineData(0, FireRiskClass.Safe, 0, false, 0f, 30f, 1600f, 2)]            // Level 2: Rò rỉ gas (>= 1500 ppm)
-    [InlineData(0, FireRiskClass.Safe, 0, false, 0f, 43f, 700f, 3)]             // Level 3: Tổ hợp nhiệt cao + khí tăng
-    [InlineData(0, FireRiskClass.Safe, 2, true, 0.70f, 30f, 200f, 3)]           // Level 3: Khói từ vision
-    [InlineData(1, FireRiskClass.MediumRisk, 0, false, 0f, 35f, 450f, 3)]       // Level 3: RF FinalLabel=1 chưa kèm lửa
-    [InlineData(1, FireRiskClass.HighRisk, 1, true, 0.75f, 38f, 650f, 4)]       // Level 4: FinalLabel=1 kèm lửa vision
-    [InlineData(1, FireRiskClass.FireConfirmed, 0, false, 0f, 55f, 1800f, 4)]   // Level 4: FireConfirmed
+    [InlineData(0, FireRiskClass.Safe, 0, false, 0f, 28f, 120f, 0, false)]             // Level 0: An toàn
+    [InlineData(0, FireRiskClass.Safe, 0, false, 0f, 42f, 200f, 1, false)]             // Level 1: Nhiệt độ cao bất thường (>= 40°C, không có lửa)
+    [InlineData(0, FireRiskClass.Safe, 0, false, 0f, 30f, 1600f, 2, false)]            // Level 2: Rò rỉ gas (>= 1500 ppm)
+    [InlineData(0, FireRiskClass.Safe, 0, false, 0f, 43f, 700f, 3, false)]             // Level 3: Tổ hợp nhiệt cao + khí tăng
+    [InlineData(0, FireRiskClass.Safe, 2, true, 0.70f, 30f, 200f, 3, false)]           // Level 3: Khói từ vision
+    [InlineData(0, FireRiskClass.HighRisk, 1, true, 0.88f, 28f, 310f, 0, true)]        // Anti-False-Alarm: Ảnh lửa giả trên điện thoại (nhiệt < 40, gas an toàn) -> ép 0
+    [InlineData(1, FireRiskClass.MediumRisk, 1, true, 0.85f, 29f, 250f, 0, true)]      // Anti-False-Alarm: RF=1 + lửa giả nhưng cảm biến an toàn -> ép 0
+    [InlineData(1, FireRiskClass.MediumRisk, 0, false, 0f, 35f, 650f, 4, false)]       // Level 4: RF=1 + khí vượt ngưỡng nguy hiểm (>= 600)
+    [InlineData(0, FireRiskClass.LowRisk, 1, true, 0.55f, 54.5f, 450f, 4, false)]      // Level 4: YOLO lửa + nhiệt >= 40°C
+    [InlineData(1, FireRiskClass.HighRisk, 1, true, 0.75f, 38f, 650f, 4, false)]       // Level 4: FinalLabel=1 + lửa vision + khí xác nhận
+    [InlineData(1, FireRiskClass.FireConfirmed, 0, false, 0f, 55f, 1800f, 4, false)]   // Level 4: FireConfirmed + nhiệt/khí cực cao
     public void RfAlertLevelEvaluator_EvaluatesPriorityLevelsZeroToFour(
         int rfFinalLabel,
         FireRiskClass fusionClass,
@@ -339,10 +342,11 @@ public class RandomForestServiceTests
         float yoloConf,
         float tempC,
         float mqGasPpm,
-        int expectedLevel)
+        int expectedLevel,
+        bool expectedAntiFalseAlarm)
     {
         // Act
-        var level = RfAlertLevelEvaluator.Evaluate(
+        var result = RfAlertLevelEvaluator.EvaluateWithDetail(
             rfFinalLabel,
             fusionClass,
             yoloClass,
@@ -352,7 +356,8 @@ public class RandomForestServiceTests
             mqGasPpm);
 
         // Assert
-        Assert.Equal(expectedLevel, level);
-        Assert.Equal(expectedLevel == 0 ? 0 : 1, level == 0 ? 0 : 1);
+        Assert.Equal(expectedLevel, result.Level);
+        Assert.Equal(expectedAntiFalseAlarm, result.IsAntiFalseAlarmTriggered);
+        Assert.Equal(expectedLevel == 0 ? 0 : 1, result.Level == 0 ? 0 : 1);
     }
 }

@@ -867,7 +867,7 @@ public class MqttIngestionService : BackgroundService
             ? "pbl4/rf-status"
             : _mqttOptions.RfStatusTopic;
 
-        var level = RfAlertLevelEvaluator.Evaluate(
+        var evalResult = RfAlertLevelEvaluator.EvaluateWithDetail(
             sensorAiResult.RawLabel,
             fusionResult.FinalClass,
             yoloClass,
@@ -876,6 +876,18 @@ public class MqttIngestionService : BackgroundService
             tempC,
             mqGasPpm,
             _aiModelOptions);
+        var level = evalResult.Level;
+
+        if (evalResult.IsAntiFalseAlarmTriggered)
+        {
+            _logger.LogWarning(
+                "🛡️ [ANTI-FALSE-ALARM] Ép level=0 (rf_label=0) cho [{DeviceId}] do thiếu xác nhận cảm biến vật lý | temp_c={Temp:F1}, gas_ppm={Gas:F1}, yolo_class={YoloClass}, prob={Prob:F2}",
+                targetDeviceId,
+                tempC,
+                mqGasPpm,
+                yoloClass,
+                sensorAiResult.FireProbability);
+        }
 
         var statusPayload = new RfStatusPayloadDto
         {
