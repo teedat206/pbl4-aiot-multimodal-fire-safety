@@ -248,7 +248,8 @@ public class MqttIngestionService : BackgroundService
 
         try
         {
-            var payloadDto = JsonSerializer.Deserialize<TelemetryPayloadDto>(jsonString, JsonOptions);
+            var payloadDto = JsonSerializer.Deserialize<TelemetryPayloadDto>(jsonString, JsonOptions)
+                ?.WithNormalizedAliases();
 
             // Nếu thiết bị gửi vào topic pbl4/{deviceId}/telemetry mà trong JSON chưa có DeviceId
             if (payloadDto != null && string.IsNullOrWhiteSpace(payloadDto.DeviceId))
@@ -260,7 +261,7 @@ public class MqttIngestionService : BackgroundService
                 }
                 else
                 {
-                    payloadDto = payloadDto with { DeviceId = "esp32-node-01" };
+                    payloadDto = payloadDto with { DeviceId = "esp32-s3-001" };
                 }
             }
 

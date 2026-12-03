@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Pbl4.FireSafety.Domain.Enums;
 
 namespace Pbl4.FireSafety.Application.DTOs;
@@ -31,6 +33,47 @@ public record TelemetryPayloadDto
 
     /// <summary>Timestamp UNIX (giây) từ thiết bị Edge (dùng để phát hiện gói tin trễ).</summary>
     public long? EdgeTimestamp { get; init; }
+
+    /// <summary>Lưu các trường JSON đặt tên biến thể (VD: temp_c, humidity_pct, mq_gas_ppm) để chuẩn hóa.</summary>
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? ExtensionData { get; init; }
+
+    /// <summary>
+    /// Chuẩn hóa các tên trường JSON biến thể từ firmware/simulator về chuẩn chung của DTO.
+    /// </summary>
+    public TelemetryPayloadDto WithNormalizedAliases()
+    {
+        if (ExtensionData == null || ExtensionData.Count == 0)
+        {
+            return this;
+        }
+
+        return this with
+        {
+            Temp = Temp == 0f ? ReadFloatAlias("temp_c") ?? Temp : Temp,
+            Humidity = Humidity == 0f ? ReadFloatAlias("humidity_pct", "hum") ?? Humidity : Humidity,
+            Gas = Gas == 0f ? ReadFloatAlias("mq_gas_ppm", "gas_ppm") ?? Gas : Gas,
+            Smoke = Smoke == 0f ? ReadFloatAlias("smoke_ppm") ?? Smoke : Smoke,
+            Co = Co == 0f ? ReadFloatAlias("co_ppm") ?? Co : Co
+        };
+    }
+
+    private float? ReadFloatAlias(params string[] keys)
+    {
+        if (ExtensionData == null) return null;
+
+        foreach (var key in keys)
+        {
+            if (ExtensionData.TryGetValue(key, out var elem) &&
+                elem.ValueKind == JsonValueKind.Number &&
+                elem.TryGetSingle(out var val))
+            {
+                return val;
+            }
+        }
+
+        return null;
+    }
 }
 
 /// <summary>

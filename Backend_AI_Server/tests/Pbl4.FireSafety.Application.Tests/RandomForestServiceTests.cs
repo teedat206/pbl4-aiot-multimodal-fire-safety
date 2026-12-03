@@ -157,4 +157,26 @@ public class RandomForestServiceTests
         Assert.Equal(14200f, dto.BboxArea);
         Assert.True(dto.Detected);
     }
+
+    [Fact]
+    public void TelemetryPayloadDto_WithNormalizedAliases_ParsesTempCHumidityPctAndMqGasPpm()
+    {
+        // Arrange: đúng format JSON thực tế nhận được trên topic pbl4/telemetry
+        const string json = """{"temp_c":30.2,"humidity_pct":76.8,"mq_gas_ppm":501.3}""";
+
+        var options = new JsonSerializerOptions
+        {
+            PropertyNameCaseInsensitive = true,
+            PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower
+        };
+
+        // Act
+        var dto = JsonSerializer.Deserialize<TelemetryPayloadDto>(json, options)?.WithNormalizedAliases();
+
+        // Assert
+        Assert.NotNull(dto);
+        Assert.Equal(30.2f, dto!.Temp);
+        Assert.Equal(76.8f, dto.Humidity);
+        Assert.Equal(501.3f, dto.Gas);
+    }
 }
