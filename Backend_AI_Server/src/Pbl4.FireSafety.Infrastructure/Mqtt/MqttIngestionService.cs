@@ -10,6 +10,7 @@ using MQTTnet;
 using MQTTnet.Client;
 using Pbl4.FireSafety.Application.Contracts.Services;
 using Pbl4.FireSafety.Application.DTOs;
+using Pbl4.FireSafety.Application.Features.Decision;
 using Pbl4.FireSafety.Application.Options;
 using Pbl4.FireSafety.Domain.Entities;
 using Pbl4.FireSafety.Domain.Enums;
@@ -27,6 +28,7 @@ public class MqttIngestionService : BackgroundService
 {
     private readonly ILogger<MqttIngestionService> _logger;
     private readonly MqttOptions _mqttOptions;
+    private readonly AiModelOptions _aiModelOptions;
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ITelemetryValidator _validator;
     private readonly IRandomForestService _rfService;
@@ -36,8 +38,10 @@ public class MqttIngestionService : BackgroundService
     private readonly IFireSafetyHubService? _hubService;
     private readonly ConcurrentDictionary<string, (VisionPayloadDto Payload, DateTime ReceivedUtc)> _latestVisionByDevice = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, (TelemetryPayloadDto Payload, DateTime ReceivedUtc)> _latestTelemetryByDevice = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, (int Level, DateTime LoggedUtc)> _lastRfStatusByDevice = new(StringComparer.OrdinalIgnoreCase);
     private static readonly TimeSpan VisionFreshnessWindow = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan TelemetryFreshnessWindow = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan RfStatusPeriodicLogInterval = TimeSpan.FromSeconds(5);
     private IMqttClient? _mqttClient;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -55,10 +59,12 @@ public class MqttIngestionService : BackgroundService
         IMockTelemetryStore telemetryStore,
         IYoloService yoloService,
         IFusionDecisionService fusionService,
-        IFireSafetyHubService? hubService = null)
+        IFireSafetyHubService? hubService = null,
+        IOptions<AiModelOptions>? aiModelOptions = null)
     {
         _logger = logger;
         _mqttOptions = mqttOptions.Value;
+        _aiModelOptions = aiModelOptions?.Value ?? new AiModelOptions();
         _scopeFactory = scopeFactory;
         _validator = validator;
         _rfService = rfService;
@@ -503,7 +509,15 @@ public class MqttIngestionService : BackgroundService
                 "CẢNH BÁO TỪ AI VISION");
         }
 
-        await PublishRfStatusAsync(deviceId, sensorAiResult);
+        await PublishRfStatusAsync(
+            deviceId,
+            sensorAiResult,
+            fusionResult,
+            effectiveYoloClass,
+            visionDto.Detected,
+            visionDto.YoloConf,
+            cachedSensor?.Temp ?? 28f,
+            cachedSensor?.MqGasPpm ?? 0f);
     }
 
     private async Task PersistAndBroadcastVisionAlertAsync(
@@ -822,10 +836,26 @@ public class MqttIngestionService : BackgroundService
             finalRiskClass,
             fusionResult.FinalConfidence);
 
-        await PublishRfStatusAsync(payload.DeviceId, sensorAiResult);
+        await PublishRfStatusAsync(
+            payload.DeviceId,
+            sensorAiResult,
+            fusionResult,
+            effectiveYoloClass,
+            freshVision?.Detected ?? false,
+            freshVision?.YoloConf ?? 0f,
+            payload.Temp,
+            payload.MqGasPpm);
     }
 
-    private async Task PublishRfStatusAsync(string deviceId, SensorInferenceResult sensorAiResult)
+    private async Task PublishRfStatusAsync(
+        string deviceId,
+        SensorInferenceResult sensorAiResult,
+        FusionResult fusionResult,
+        int yoloClass,
+        bool visionDetected,
+        float yoloConf,
+        float tempC,
+        float mqGasPpm)
     {
         if (_mqttClient == null || !_mqttClient.IsConnected)
         {
@@ -837,10 +867,21 @@ public class MqttIngestionService : BackgroundService
             ? "pbl4/rf-status"
             : _mqttOptions.RfStatusTopic;
 
+        var level = RfAlertLevelEvaluator.Evaluate(
+            sensorAiResult.RawLabel,
+            fusionResult.FinalClass,
+            yoloClass,
+            visionDetected,
+            yoloConf,
+            tempC,
+            mqGasPpm,
+            _aiModelOptions);
+
         var statusPayload = new RfStatusPayloadDto
         {
             DeviceId = targetDeviceId,
-            RfLabel = sensorAiResult.RawLabel,
+            Level = level,
+            RfLabel = level == 0 ? 0 : 1,
             Prob = MathF.Round(sensorAiResult.FireProbability, 4)
         };
 
@@ -855,12 +896,39 @@ public class MqttIngestionService : BackgroundService
         try
         {
             await _mqttClient.PublishAsync(message);
-            _logger.LogInformation(
-                "📤 [MQTT-RF] Publish [{Topic}] => device_id={DeviceId}, rf_label={RfLabel}, prob={Prob:F2}",
-                rfTopic,
-                targetDeviceId,
-                statusPayload.RfLabel,
-                statusPayload.Prob);
+
+            var utcNow = DateTime.UtcNow;
+            var shouldLogInfo = !_lastRfStatusByDevice.TryGetValue(targetDeviceId, out var prev) ||
+                                prev.Level != level ||
+                                (utcNow - prev.LoggedUtc) >= RfStatusPeriodicLogInterval;
+
+            if (shouldLogInfo)
+            {
+                _lastRfStatusByDevice[targetDeviceId] = (level, utcNow);
+                _logger.LogInformation(
+                    "📤 [MQTT-RF] Publish [{Topic}] => device_id={DeviceId}, level={Level}, rf_label={RfLabel}, prob={Prob:F2}, temp_c={Temp:F1}, gas_ppm={Gas:F1}, yolo_class={YoloClass}",
+                    rfTopic,
+                    targetDeviceId,
+                    statusPayload.Level,
+                    statusPayload.RfLabel,
+                    statusPayload.Prob,
+                    tempC,
+                    mqGasPpm,
+                    yoloClass);
+            }
+            else
+            {
+                _logger.LogDebug(
+                    "📤 [MQTT-RF] Publish [{Topic}] => device_id={DeviceId}, level={Level}, rf_label={RfLabel}, prob={Prob:F2}, temp_c={Temp:F1}, gas_ppm={Gas:F1}, yolo_class={YoloClass}",
+                    rfTopic,
+                    targetDeviceId,
+                    statusPayload.Level,
+                    statusPayload.RfLabel,
+                    statusPayload.Prob,
+                    tempC,
+                    mqGasPpm,
+                    yoloClass);
+            }
         }
         catch (Exception ex)
         {

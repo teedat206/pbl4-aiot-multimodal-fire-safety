@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Pbl4.FireSafety.Application.DTOs;
+using Pbl4.FireSafety.Application.Features.Decision;
 using Pbl4.FireSafety.Application.Options;
 using Pbl4.FireSafety.Domain.Enums;
 using Pbl4.FireSafety.Infrastructure.AI;
@@ -309,6 +310,7 @@ public class RandomForestServiceTests
         var dto = new RfStatusPayloadDto
         {
             DeviceId = "esp32-s3-001",
+            Level = 2,
             RfLabel = 1,
             Prob = 0.48f
         };
@@ -317,6 +319,40 @@ public class RandomForestServiceTests
         var json = JsonSerializer.Serialize(dto);
 
         // Assert
-        Assert.Equal("""{"device_id":"esp32-s3-001","rf_label":1,"prob":0.48}""", json);
+        Assert.Equal("""{"device_id":"esp32-s3-001","level":2,"rf_label":1,"prob":0.48}""", json);
+    }
+
+    [Theory]
+    [InlineData(0, FireRiskClass.Safe, 0, false, 0f, 28f, 120f, 0)]             // Level 0: An toàn
+    [InlineData(0, FireRiskClass.Safe, 0, false, 0f, 42f, 200f, 1)]             // Level 1: Nhiệt độ cao bất thường (>= 40°C)
+    [InlineData(0, FireRiskClass.Safe, 0, false, 0f, 30f, 1600f, 2)]            // Level 2: Rò rỉ gas (>= 1500 ppm)
+    [InlineData(0, FireRiskClass.Safe, 0, false, 0f, 43f, 700f, 3)]             // Level 3: Tổ hợp nhiệt cao + khí tăng
+    [InlineData(0, FireRiskClass.Safe, 2, true, 0.70f, 30f, 200f, 3)]           // Level 3: Khói từ vision
+    [InlineData(1, FireRiskClass.MediumRisk, 0, false, 0f, 35f, 450f, 3)]       // Level 3: RF FinalLabel=1 chưa kèm lửa
+    [InlineData(1, FireRiskClass.HighRisk, 1, true, 0.75f, 38f, 650f, 4)]       // Level 4: FinalLabel=1 kèm lửa vision
+    [InlineData(1, FireRiskClass.FireConfirmed, 0, false, 0f, 55f, 1800f, 4)]   // Level 4: FireConfirmed
+    public void RfAlertLevelEvaluator_EvaluatesPriorityLevelsZeroToFour(
+        int rfFinalLabel,
+        FireRiskClass fusionClass,
+        int yoloClass,
+        bool visionDetected,
+        float yoloConf,
+        float tempC,
+        float mqGasPpm,
+        int expectedLevel)
+    {
+        // Act
+        var level = RfAlertLevelEvaluator.Evaluate(
+            rfFinalLabel,
+            fusionClass,
+            yoloClass,
+            visionDetected,
+            yoloConf,
+            tempC,
+            mqGasPpm);
+
+        // Assert
+        Assert.Equal(expectedLevel, level);
+        Assert.Equal(expectedLevel == 0 ? 0 : 1, level == 0 ? 0 : 1);
     }
 }

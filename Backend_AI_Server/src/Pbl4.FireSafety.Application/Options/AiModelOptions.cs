@@ -34,6 +34,21 @@ public sealed class AiModelOptions
     public bool EnableRfDiagnosticLogging { get; set; } = false;
 
     /// <summary>
+    /// Ngưỡng khí gas (ppm) để xếp mức cảnh báo rò rỉ gas (level = 2). Mặc định 1500 ppm.
+    /// </summary>
+    public float GasLeakThresholdPpm { get; set; } = 1500.0f;
+
+    /// <summary>
+    /// Ngưỡng khí gas kết hợp nhiệt độ cao để nâng lên mức nguy hiểm (level = 3). Mặc định 600 ppm.
+    /// </summary>
+    public float ElevatedGasThresholdPpm { get; set; } = 600.0f;
+
+    /// <summary>
+    /// Ngưỡng nhiệt độ cao bất thường (°C) để xếp mức cảnh báo nhiệt (level = 1). Mặc định 40.0°C.
+    /// </summary>
+    public float HighTempThresholdCelsius { get; set; } = 40.0f;
+
+    /// <summary>
     /// Bật cơ chế Hot-Reload: tự động nạp lại model ONNX khi file thay đổi
     /// mà không cần khởi động lại Server (dùng FileSystemWatcher).
     /// </summary>

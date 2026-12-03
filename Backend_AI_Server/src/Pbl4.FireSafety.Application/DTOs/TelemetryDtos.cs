@@ -140,12 +140,15 @@ public record TelemetryBroadcastDto
 }
 
 /// <summary>
-/// Payload trạng thái kết quả Random Forest (0/1) publish lên MQTT topic pbl4/rf-status cho Edge (ESP32-S3-CAM).
+/// Payload trạng thái cảnh báo (level 0-4) và kết quả Random Forest (0/1) publish lên MQTT topic pbl4/rf-status cho Edge (ESP32-S3-CAM).
 /// </summary>
 public record RfStatusPayloadDto
 {
     [JsonPropertyName("device_id")]
     public string DeviceId { get; init; } = "esp32-s3-001";
+
+    [JsonPropertyName("level")]
+    public int Level { get; init; }
 
     [JsonPropertyName("rf_label")]
     public int RfLabel { get; init; }
