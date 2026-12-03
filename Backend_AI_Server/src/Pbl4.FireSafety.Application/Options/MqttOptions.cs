@@ -26,6 +26,9 @@ public sealed class MqttOptions
     /// <summary>Topic nhận kết quả thị giác YOLOv8 (JSON) từ AI Server.</summary>
     public string VisionTopic { get; set; } = "pbl4/vision";
 
+    /// <summary>Topic publish trạng thái kết quả Random Forest (0/1) về cho thiết bị Edge.</summary>
+    public string RfStatusTopic { get; set; } = "pbl4/rf-status";
+
     /// <summary>Username xác thực Broker (nếu có).</summary>
     public string? Username { get; set; }
 

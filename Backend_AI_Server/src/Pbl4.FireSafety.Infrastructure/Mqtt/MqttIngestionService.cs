@@ -502,6 +502,8 @@ public class MqttIngestionService : BackgroundService
                 fireConf > 0f ? fireConf : smokeConf,
                 "CẢNH BÁO TỪ AI VISION");
         }
+
+        await PublishRfStatusAsync(deviceId, sensorAiResult);
     }
 
     private async Task PersistAndBroadcastVisionAlertAsync(
@@ -819,6 +821,55 @@ public class MqttIngestionService : BackgroundService
             yoloFireConf,
             finalRiskClass,
             fusionResult.FinalConfidence);
+
+        await PublishRfStatusAsync(payload.DeviceId, sensorAiResult);
+    }
+
+    private async Task PublishRfStatusAsync(string deviceId, SensorInferenceResult sensorAiResult)
+    {
+        if (_mqttClient == null || !_mqttClient.IsConnected)
+        {
+            return;
+        }
+
+        var targetDeviceId = string.IsNullOrWhiteSpace(deviceId) ? "esp32-s3-001" : deviceId;
+        var rfTopic = string.IsNullOrWhiteSpace(_mqttOptions.RfStatusTopic)
+            ? "pbl4/rf-status"
+            : _mqttOptions.RfStatusTopic;
+
+        var statusPayload = new RfStatusPayloadDto
+        {
+            DeviceId = targetDeviceId,
+            RfLabel = sensorAiResult.RawLabel,
+            Prob = MathF.Round(sensorAiResult.FireProbability, 4)
+        };
+
+        var json = JsonSerializer.Serialize(statusPayload);
+        var message = new MqttApplicationMessageBuilder()
+            .WithTopic(rfTopic)
+            .WithPayload(json)
+            .WithQualityOfServiceLevel(MQTTnet.Protocol.MqttQualityOfServiceLevel.AtLeastOnce)
+            .WithRetainFlag(false)
+            .Build();
+
+        try
+        {
+            await _mqttClient.PublishAsync(message);
+            _logger.LogInformation(
+                "📤 [MQTT-RF] Publish [{Topic}] => device_id={DeviceId}, rf_label={RfLabel}, prob={Prob:F2}",
+                rfTopic,
+                targetDeviceId,
+                statusPayload.RfLabel,
+                statusPayload.Prob);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "⚠️ Không thể publish trạng thái RF lên topic [{Topic}] cho [{DeviceId}].",
+                rfTopic,
+                targetDeviceId);
+        }
     }
 
     public override void Dispose()

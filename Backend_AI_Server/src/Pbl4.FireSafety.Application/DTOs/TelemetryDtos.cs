@@ -138,3 +138,18 @@ public record TelemetryBroadcastDto
 
     public DateTime TimestampUtc { get; init; }
 }
+
+/// <summary>
+/// Payload trạng thái kết quả Random Forest (0/1) publish lên MQTT topic pbl4/rf-status cho Edge (ESP32-S3-CAM).
+/// </summary>
+public record RfStatusPayloadDto
+{
+    [JsonPropertyName("device_id")]
+    public string DeviceId { get; init; } = "esp32-s3-001";
+
+    [JsonPropertyName("rf_label")]
+    public int RfLabel { get; init; }
+
+    [JsonPropertyName("prob")]
+    public float Prob { get; init; }
+}

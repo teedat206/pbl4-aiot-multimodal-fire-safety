@@ -301,4 +301,22 @@ public class RandomForestServiceTests
         defaultService.Dispose();
         demoService.Dispose();
     }
+
+    [Fact]
+    public void RfStatusPayloadDto_SerializesToExpectedCompactMqttJson()
+    {
+        // Arrange
+        var dto = new RfStatusPayloadDto
+        {
+            DeviceId = "esp32-s3-001",
+            RfLabel = 1,
+            Prob = 0.48f
+        };
+
+        // Act
+        var json = JsonSerializer.Serialize(dto);
+
+        // Assert
+        Assert.Equal("""{"device_id":"esp32-s3-001","rf_label":1,"prob":0.48}""", json);
+    }
 }
