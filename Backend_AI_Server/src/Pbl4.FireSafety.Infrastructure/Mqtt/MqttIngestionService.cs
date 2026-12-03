@@ -255,14 +255,14 @@ public class MqttIngestionService : BackgroundService
             if (payloadDto != null && string.IsNullOrWhiteSpace(payloadDto.DeviceId))
             {
                 var topicParts = topic.Split('/');
-                if (topicParts.Length == 3 && topicParts[0] == "pbl4" && topicParts[2] == "telemetry")
-                {
-                    payloadDto = payloadDto with { DeviceId = topicParts[1] };
-                }
-                else
-                {
-                    payloadDto = payloadDto with { DeviceId = "esp32-s3-001" };
-                }
+                var fallbackDeviceId = topicParts.Length == 3 && topicParts[0] == "pbl4" && topicParts[2] == "telemetry"
+                    ? topicParts[1]
+                    : "esp32-s3-001";
+                payloadDto = payloadDto with { DeviceId = fallbackDeviceId };
+                _logger.LogDebug(
+                    "Gói pbl4/telemetry từ [{Topic}] thiếu trường device_id, tự gán mặc định [{DeviceId}].",
+                    topic,
+                    fallbackDeviceId);
             }
 
             // Kiểm tra tính hợp lệ dữ liệu (Contract Validation)
@@ -392,6 +392,10 @@ public class MqttIngestionService : BackgroundService
                 ? topicParts[1]
                 : "esp32-s3-001";
             visionDto = visionDto with { DeviceId = deviceId };
+            _logger.LogDebug(
+                "Gói pbl4/vision từ [{Topic}] thiếu trường device_id, tự gán mặc định [{DeviceId}].",
+                topic,
+                deviceId);
         }
 
         var utcNow = DateTime.UtcNow;
@@ -399,10 +403,34 @@ public class MqttIngestionService : BackgroundService
 
         // Lấy thông số cảm biến gần nhất của đúng device để ghép cặp đưa vào rf_model.onnx
         TelemetryPayloadDto? cachedSensor = null;
-        if (_latestTelemetryByDevice.TryGetValue(deviceId, out var telemetryEntry) &&
-            utcNow - telemetryEntry.ReceivedUtc <= TelemetryFreshnessWindow)
+        if (_latestTelemetryByDevice.TryGetValue(deviceId, out var telemetryEntry))
         {
-            cachedSensor = telemetryEntry.Payload;
+            var telemetryAge = utcNow - telemetryEntry.ReceivedUtc;
+            if (telemetryAge <= TelemetryFreshnessWindow)
+            {
+                cachedSensor = telemetryEntry.Payload;
+            }
+            else
+            {
+                _logger.LogWarning(
+                    "⚠️ [CACHE-EXPIRED] Telemetry của [{DeviceId}] đã quá hạn {Age:F1}s (>{MaxAge}s). Đang dùng cảm biến mặc định (T=28.0, H=60.0, MqGas=0.0).",
+                    deviceId,
+                    telemetryAge.TotalSeconds,
+                    TelemetryFreshnessWindow.TotalSeconds);
+            }
+        }
+        else if (!_latestTelemetryByDevice.IsEmpty)
+        {
+            _logger.LogWarning(
+                "⚠️ [PAIRING-MISMATCH] Nhận pbl4/vision cho [{DeviceId}] nhưng không có Telemetry khớp ID! Các device Telemetry hiện có: [{TelemetryDevices}]. Đang dùng cảm biến mặc định (T=28.0, H=60.0, MqGas=0.0).",
+                deviceId,
+                string.Join(", ", _latestTelemetryByDevice.Keys));
+        }
+        else
+        {
+            _logger.LogWarning(
+                "⚠️ [CACHE-MISS] Nhận pbl4/vision cho [{DeviceId}] nhưng chưa có gói pbl4/telemetry nào. Đang dùng cảm biến mặc định (T=28.0, H=60.0, MqGas=0.0).",
+                deviceId);
         }
 
         var sensorAiResult = _rfService.Predict(
@@ -549,11 +577,28 @@ public class MqttIngestionService : BackgroundService
     {
         if (!_latestVisionByDevice.TryGetValue(deviceId, out var visionEntry))
         {
+            if (!_latestVisionByDevice.IsEmpty)
+            {
+                _logger.LogWarning(
+                    "⚠️ [PAIRING-MISMATCH] Nhận pbl4/telemetry cho [{DeviceId}] nhưng không có Vision khớp ID! Các device Vision hiện có: [{VisionDevices}]. Đang dùng Vision mặc định (Class=0 [None], Detected=False).",
+                    deviceId,
+                    string.Join(", ", _latestVisionByDevice.Keys));
+            }
             return null;
         }
 
-        if (utcNow - visionEntry.ReceivedUtc > VisionFreshnessWindow)
+        var visionAge = utcNow - visionEntry.ReceivedUtc;
+        if (visionAge > VisionFreshnessWindow)
         {
+            if (visionEntry.Payload.Detected || visionEntry.Payload.YoloClass != (int)YoloVisionClass.None)
+            {
+                _logger.LogWarning(
+                    "⚠️ [VISION-RESET] Vision của [{DeviceId}] đã quá hạn {Age:F1}s (>{MaxAge}s) -> tự reset Detected=False, Class=0 (None).",
+                    deviceId,
+                    visionAge.TotalSeconds,
+                    VisionFreshnessWindow.TotalSeconds);
+            }
+
             // Tự động reset về trạng thái mặc định (0 = None, detected = false) nếu quá 5 giây không có gói vision mới
             var resetVision = visionEntry.Payload with
             {
