@@ -360,22 +360,25 @@ public class RandomForestOnnxService : IRandomForestService, IHostedService, IDi
         using var results = session.Run(inputs);
 
         var rawLabel = 0;
+        var hasLabelOutput = false;
         var detectedClassCount = 0;
         var rawProbabilities = new float[5];
 
-        // Duyệt các output của ONNX (zipmap=False: Output 0 = label Int64, Output 1 = probabilities float[1, 2])
+        // Duyệt các output của ONNX (zipmap=False, 5 lớp 0..4: Output 0 = label Int64, Output 1 = float[1, 5])
         foreach (var result in results)
         {
             // Output 0: nhãn dự đoán (int64 hoặc int32)
             if (result.Value is Tensor<long> labelTensor)
             {
                 rawLabel = (int)labelTensor.GetValue(0);
+                hasLabelOutput = true;
             }
             else if (result.Value is Tensor<int> labelInt32Tensor)
             {
                 rawLabel = labelInt32Tensor.GetValue(0);
+                hasLabelOutput = true;
             }
-            // Output 1: mảng xác suất Tensor<float> shape [1, 2] khi zipmap=False
+            // Output 1: mảng xác suất Tensor<float> shape [1, 5] (hoặc [1, 2] nếu là model cũ)
             else if (result.Value is Tensor<float> probTensor)
             {
                 detectedClassCount = probTensor.Rank == 2
@@ -407,36 +410,77 @@ public class RandomForestOnnxService : IRandomForestService, IHostedService, IDi
             }
         }
 
-        // Ghi log chẩn đoán & 1 dòng tổng hợp Sensor Fusion ngay sau khi chạy rf_model.onnx
-        var hasBinaryProbabilities = detectedClassCount == 2 && (rawProbabilities[0] > 0f || rawProbabilities[1] > 0f);
-        var fireProbability = detectedClassCount == 2
-            ? rawProbabilities[1]
-            : (rawProbabilities.Any(p => p > 0) ? rawProbabilities[Math.Clamp(rawLabel, 0, 4)] : 0.85f);
-        var rfThreshold = Math.Clamp(_options.RfFireThreshold, 0.01f, 0.99f);
-        var effectiveLabel = detectedClassCount == 2
-            ? (hasBinaryProbabilities ? (fireProbability >= rfThreshold ? 1 : 0) : rawLabel)
-            : Math.Clamp(rawLabel, 0, 4);
-
         var mqGasPpm = Math.Max(gas, co);
         var effectiveYoloClass = detected ? yoloClass : (int)YoloVisionClass.None;
         var yoloLabel = YoloVisionClassExtensions.ToDisplayLabel(effectiveYoloClass);
 
+        // Nếu model chỉ có 2 lớp (legacy), giữ đường dẫn tương thích nhị phân
+        if (detectedClassCount == 2)
+        {
+            var hasBinaryProbs = rawProbabilities[0] > 0f || rawProbabilities[1] > 0f;
+            var fireProb = rawProbabilities[1];
+            var rfThreshold = Math.Clamp(_options.RfFireThreshold, 0.01f, 0.99f);
+            var effectiveLabel = hasBinaryProbs ? (fireProb >= rfThreshold ? 1 : 0) : rawLabel;
+
+            if (_options.EnableRfDiagnosticLogging)
+            {
+                _logger.LogInformation(
+                    "[RF-DIAG] {InputName}[1x{Count}]=[{Vector}] | RawONNX(Label={RawLabel}, P0={P0:F4}, P1={P1:F4}) | RfFireThreshold={Threshold:F2} => FinalLabel={FinalLabel}",
+                    inputName,
+                    expectedFeatureCount,
+                    string.Join(", ", inputValues.Select(v => v.ToString("F4", CultureInfo.InvariantCulture))),
+                    rawLabel,
+                    rawProbabilities[0],
+                    rawProbabilities[1],
+                    rfThreshold,
+                    effectiveLabel);
+            }
+
+            _logger.LogInformation(
+                "[FUSION] Sensor(T={Temp:F1}, H={Humidity:F1}, Gas={Gas:F1}, CO={Co:F1}, MqGas={MqGas:F1}, AQI={Aqi:F1}) | YOLO(Class={YoloClass} [{YoloLabel}], Detected={Detected}, Conf={YoloConf:F2}, Area={BboxArea:F4}) => RF_Result: Label={Label} (Prob={Prob:F2})",
+                temp, humidity, gas, co, mqGasPpm, aqi,
+                effectiveYoloClass, yoloLabel, detected, detected ? yoloConf : 0f, detected ? bboxArea : 0f,
+                effectiveLabel, fireProb);
+
+            return MapBinaryOutputToRiskResult(effectiveLabel, rawProbabilities[0], rawProbabilities[1]);
+        }
+
+        // Mô hình 5 lớp chuẩn (0..4): đọc trực tiếp PredictedLevel từ Output 0 (hoặc argmax P0..P4) và prob = max(P0..P4)
+        var hasProbs = rawProbabilities.Any(p => p > 0f);
+        var argmaxIndex = 0;
+        for (var i = 1; i < 5; i++)
+        {
+            if (rawProbabilities[i] > rawProbabilities[argmaxIndex])
+            {
+                argmaxIndex = i;
+            }
+        }
+
+        var predictedLevel = Math.Clamp(hasLabelOutput ? rawLabel : argmaxIndex, 0, 4);
+        var prob = hasProbs ? rawProbabilities.Max() : 0.85f;
+        var rfLabel = predictedLevel == 0 ? 0 : 1;
+
+        if (!hasProbs)
+        {
+            rawProbabilities[predictedLevel] = prob;
+        }
+
         if (_options.EnableRfDiagnosticLogging)
         {
             _logger.LogInformation(
-                "[RF-DIAG] {InputName}[1x{Count}]=[{Vector}] | RawONNX(Label={RawLabel}, P0={P0:F4}, P1={P1:F4}) | RfFireThreshold={Threshold:F2} => FinalLabel={FinalLabel}",
+                "[RF-DIAG] {InputName}[1x{Count}]=[{Vector}] | RawONNX(Label={RawLabel}, Probs=[P0={P0:F4}, P1={P1:F4}, P2={P2:F4}, P3={P3:F4}, P4={P4:F4}]) => PredictedLevel={PredictedLevel}, RfLabel={RfLabel}, Prob={Prob:F4}",
                 inputName,
                 expectedFeatureCount,
                 string.Join(", ", inputValues.Select(v => v.ToString("F4", CultureInfo.InvariantCulture))),
                 rawLabel,
-                rawProbabilities[0],
-                rawProbabilities[1],
-                rfThreshold,
-                effectiveLabel);
+                rawProbabilities[0], rawProbabilities[1], rawProbabilities[2], rawProbabilities[3], rawProbabilities[4],
+                predictedLevel,
+                rfLabel,
+                prob);
         }
 
         _logger.LogInformation(
-            "[FUSION] Sensor(T={Temp:F1}, H={Humidity:F1}, Gas={Gas:F1}, CO={Co:F1}, MqGas={MqGas:F1}, AQI={Aqi:F1}) | YOLO(Class={YoloClass} [{YoloLabel}], Detected={Detected}, Conf={YoloConf:F2}, Area={BboxArea:F4}) => RF_Result: Label={Label} (Prob={Prob:F2})",
+            "[FUSION] Sensor(T={Temp:F1}, H={Humidity:F1}, Gas={Gas:F1}, CO={Co:F1}, MqGas={MqGas:F1}, AQI={Aqi:F1}) | YOLO(Class={YoloClass} [{YoloLabel}], Detected={Detected}, Conf={YoloConf:F2}, Area={BboxArea:F4}) => RF_Result: Level={Level}, RfLabel={RfLabel} (Prob={Prob:F2})",
             temp,
             humidity,
             gas,
@@ -448,34 +492,20 @@ public class RandomForestOnnxService : IRandomForestService, IHostedService, IDi
             detected,
             detected ? yoloConf : 0f,
             detected ? bboxArea : 0f,
-            effectiveLabel,
-            fireProbability);
-
-        // Quy đổi đầu ra nhị phân (2 class: 0 = Không cháy, 1 = Cháy) sang thang 5 cấp độ của hệ thống
-        if (detectedClassCount == 2)
-        {
-            return MapBinaryOutputToRiskResult(effectiveLabel, rawProbabilities[0], rawProbabilities[1]);
-        }
-
-        // Mô hình 5 class chuẩn [0..4]
-        var predictedClass = Math.Clamp(rawLabel, 0, 4);
-        var confidence = rawProbabilities.Any(p => p > 0)
-            ? rawProbabilities[predictedClass]
-            : 0.85f;
-
-        if (!rawProbabilities.Any(p => p > 0))
-        {
-            rawProbabilities[predictedClass] = confidence;
-        }
+            predictedLevel,
+            rfLabel,
+            prob);
 
         return new SensorInferenceResult
         {
-            RiskClass = (FireRiskClass)predictedClass,
-            Confidence = confidence,
+            RiskClass = (FireRiskClass)predictedLevel,
+            Confidence = prob,
             Probabilities = rawProbabilities,
             ModelSource = "ONNX-RandomForest",
-            RawLabel = rawLabel,
-            FireProbability = fireProbability
+            PredictedLevel = predictedLevel,
+            RfLabel = rfLabel,
+            RawLabel = predictedLevel,
+            FireProbability = prob
         };
     }
 
@@ -557,6 +587,8 @@ public class RandomForestOnnxService : IRandomForestService, IHostedService, IDi
             Confidence = confidence,
             Probabilities = mappedProbs,
             ModelSource = "ONNX-RandomForest",
+            PredictedLevel = (int)mappedClass,
+            RfLabel = mappedClass == FireRiskClass.Safe ? 0 : 1,
             RawLabel = rawLabel,
             FireProbability = fireProb
         };
@@ -599,7 +631,11 @@ public class RandomForestOnnxService : IRandomForestService, IHostedService, IDi
             RiskClass = (FireRiskClass)riskScore,
             Confidence = 0.90f,
             Probabilities = probs,
-            ModelSource = "Fallback-RuleBased"
+            ModelSource = "Fallback-RuleBased",
+            PredictedLevel = riskScore,
+            RfLabel = riskScore == 0 ? 0 : 1,
+            RawLabel = riskScore,
+            FireProbability = 0.90f
         };
     }
 

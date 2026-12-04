@@ -70,4 +70,17 @@ public interface IFusionDecisionService
         float sensorConfidence,
         float? visionFireConfidence,
         float? visionSmokeConfidence);
+
+    /// <summary>
+    /// Xác định mức cảnh báo cuối cùng 0–4 từ PredictedLevel của Random Forest kèm Anti-False-Alarm Gate.
+    /// </summary>
+    Pbl4.FireSafety.Application.Features.Decision.RfAlertLevelResult EvaluateFinalLevel(
+        int rfPredictedLevel,
+        FireRiskClass fusionClass,
+        int yoloClass,
+        bool visionDetected,
+        float yoloConf,
+        float tempC,
+        float mqGasPpm,
+        Pbl4.FireSafety.Application.Options.AiModelOptions? options = null);
 }

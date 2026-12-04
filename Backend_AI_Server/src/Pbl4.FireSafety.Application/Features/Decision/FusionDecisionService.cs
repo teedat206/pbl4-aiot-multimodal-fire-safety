@@ -1,4 +1,5 @@
 using Pbl4.FireSafety.Application.Contracts.Services;
+using Pbl4.FireSafety.Application.Options;
 using Pbl4.FireSafety.Domain.Enums;
 
 namespace Pbl4.FireSafety.Application.Features.Decision;
@@ -156,4 +157,25 @@ public class FusionDecisionService : IFusionDecisionService
         FireRiskClass.FireConfirmed => "FIRE CONFIRMED",
         _ => riskClass.ToString().ToUpperInvariant()
     };
+
+    public RfAlertLevelResult EvaluateFinalLevel(
+        int rfPredictedLevel,
+        FireRiskClass fusionClass,
+        int yoloClass,
+        bool visionDetected,
+        float yoloConf,
+        float tempC,
+        float mqGasPpm,
+        AiModelOptions? options = null)
+    {
+        return RfAlertLevelEvaluator.EvaluateWithDetail(
+            rfPredictedLevel,
+            fusionClass,
+            yoloClass,
+            visionDetected,
+            yoloConf,
+            tempC,
+            mqGasPpm,
+            options);
+    }
 }

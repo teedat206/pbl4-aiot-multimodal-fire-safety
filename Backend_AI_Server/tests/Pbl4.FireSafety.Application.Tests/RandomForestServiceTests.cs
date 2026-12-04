@@ -111,75 +111,93 @@ public class RandomForestServiceTests
         // Assert model thật đã được tìm thấy và nạp thành công từ Backend_AI_Server/models/rf_model.onnx
         Assert.True(realService.IsModelLoaded);
 
-        // Act: kiểm tra inference an toàn & cháy sớm với tham số chuẩn hóa [yolo_class, yolo_conf, bbox_area, temp, humidity, mqGasPpm]
+        // Act: kiểm tra inference an toàn & cháy thật trên rf_model.onnx 5 lớp
         var safeResult = realService.Predict(
-            smoke: 0f, gas: 0f, co: 0f, temp: 28f, humidity: 62f, aqi: 4f,
+            smoke: 0f, gas: 280f, co: 0f, temp: 28f, humidity: 62f, aqi: 4f,
             detected: false, yoloClass: 0, yoloConf: 0f, bboxArea: 0f);
-        var dangerResult = realService.Predict(
-            smoke: 0f, gas: 720f, co: 120f, temp: 34f, humidity: 58f, aqi: 300f,
-            detected: true, yoloClass: 1, yoloConf: 0.52f, bboxArea: 0.035f);
+        var fireResult = realService.Predict(
+            smoke: 0f, gas: 1800f, co: 120f, temp: 46f, humidity: 55f, aqi: 300f,
+            detected: true, yoloClass: 1, yoloConf: 0.88f, bboxArea: 0.18f);
 
         // Assert
         Assert.Equal("ONNX-RandomForest", safeResult.ModelSource);
-        Assert.Equal(0, safeResult.RawLabel);
+        Assert.Equal(0, safeResult.PredictedLevel);
+        Assert.Equal(0, safeResult.RfLabel);
         Assert.Equal(FireRiskClass.Safe, safeResult.RiskClass);
-        Assert.Equal("ONNX-RandomForest", dangerResult.ModelSource);
-        Assert.Equal(1, dangerResult.RawLabel);
-        Assert.True((int)dangerResult.RiskClass >= (int)FireRiskClass.MediumRisk);
-        Assert.Contains(logs, msg => msg.StartsWith("[FUSION] Sensor(") && msg.Contains("YOLO(Class=") && msg.Contains("=> RF_Result: Label="));
+        Assert.Equal(5, safeResult.Probabilities.Length);
+
+        Assert.Equal("ONNX-RandomForest", fireResult.ModelSource);
+        Assert.Equal(4, fireResult.PredictedLevel);
+        Assert.Equal(1, fireResult.RfLabel);
+        Assert.Equal(FireRiskClass.FireConfirmed, fireResult.RiskClass);
+        Assert.Contains(logs, msg => msg.StartsWith("[FUSION] Sensor(") && msg.Contains("YOLO(Class=") && msg.Contains("=> RF_Result: Level="));
     }
 
     [Fact]
-    public async Task Predict_WithRealOnnxModel_VerifiesFakePhoneFireAndEarlyBoxFireVectors()
+    public async Task Predict_WithRealFiveClassOnnxModel_VerifiesFourRequiredVectorsAndFusionGate()
     {
         // Arrange
+        var logs = new List<string>();
         var options = Microsoft.Extensions.Options.Options.Create(new AiModelOptions
         {
             RandomForestOnnxPath = "models/rf_model.onnx",
+            EnableRfDiagnosticLogging = true,
             EnableHotReload = false
         });
 
         using var realService = new RandomForestOnnxService(
-            new XunitLogger<RandomForestOnnxService>(_output),
+            new XunitLogger<RandomForestOnnxService>(_output, logs),
             options);
 
         await realService.StartAsync(CancellationToken.None);
         Assert.True(realService.IsModelLoaded);
 
-        // Vector 1: Ảnh lửa giả trên điện thoại [1f, 0.88f, 0.12f, 28.0f, 62.0f, 310.0f] -> kỳ vọng 0
-        var fakeFireResult = realService.Predict(
-            smoke: 0f,
-            gas: 310.0f,
-            co: 0f,
-            temp: 28.0f,
-            humidity: 62.0f,
-            aqi: 999f, // xác nhận aqi_ppm không làm nhiễu đầu vào ONNX
-            detected: true,
-            yoloClass: 1,
-            yoloConf: 0.88f,
-            bboxArea: 0.12f);
+        var fusionService = new FusionDecisionService();
+        var evalOptions = options.Value;
 
-        // Vector 2: Cháy sớm trong hộp mô hình [1f, 0.52f, 0.035f, 34.0f, 58.0f, 720.0f] -> kỳ vọng 1
-        var earlyFireResult = realService.Predict(
-            smoke: 0f,
-            gas: 720.0f,
-            co: 0f,
-            temp: 34.0f,
-            humidity: 58.0f,
-            aqi: 10f,
-            detected: true,
-            yoloClass: 1,
-            yoloConf: 0.52f,
-            bboxArea: 0.035f);
+        // 1) Ảnh lửa giả dưới 40°C: [1, 0.92, 0.25, 35.5, 88.0, 285.0] -> level = 0, rf_label = 0
+        var v1 = realService.Predict(smoke: 0f, gas: 285.0f, co: 0f, temp: 35.5f, humidity: 88.0f, aqi: 0f,
+            detected: true, yoloClass: 1, yoloConf: 0.92f, bboxArea: 0.25f);
+        var gate1 = fusionService.EvaluateFinalLevel(v1.PredictedLevel, FireRiskClass.Safe, 1, true, 0.92f, 35.5f, 285.0f, evalOptions);
+        _output.WriteLine($"Vector 1 (Fake fire <40C): RF={v1.PredictedLevel}, Prob={v1.Confidence:F4} => Gate Level={gate1.Level}, RfLabel={gate1.RfLabel}, AntiFalseAlarm={gate1.IsAntiFalseAlarmTriggered}");
+
+        // 2) Nhiệt độ cao không ảnh: [0, 0.0, 0.0, 44.0, 60.0, 320.0] -> level = 1, rf_label = 1
+        var v2 = realService.Predict(smoke: 0f, gas: 320.0f, co: 0f, temp: 44.0f, humidity: 60.0f, aqi: 0f,
+            detected: false, yoloClass: 0, yoloConf: 0.0f, bboxArea: 0.0f);
+        var gate2 = fusionService.EvaluateFinalLevel(v2.PredictedLevel, FireRiskClass.LowRisk, 0, false, 0.0f, 44.0f, 320.0f, evalOptions);
+        _output.WriteLine($"Vector 2 (High temp no vision): RF={v2.PredictedLevel}, Prob={v2.Confidence:F4} => Gate Level={gate2.Level}, RfLabel={gate2.RfLabel}");
+
+        // 3) Rò rỉ gas không ảnh: [0, 0.0, 0.0, 30.0, 85.0, 2700.0] -> level = 2, rf_label = 1
+        var v3 = realService.Predict(smoke: 0f, gas: 2700.0f, co: 0f, temp: 30.0f, humidity: 85.0f, aqi: 0f,
+            detected: false, yoloClass: 0, yoloConf: 0.0f, bboxArea: 0.0f);
+        var gate3 = fusionService.EvaluateFinalLevel(v3.PredictedLevel, FireRiskClass.MediumRisk, 0, false, 0.0f, 30.0f, 2700.0f, evalOptions);
+        _output.WriteLine($"Vector 3 (Gas leak no vision): RF={v3.PredictedLevel}, Prob={v3.Confidence:F4} => Gate Level={gate3.Level}, RfLabel={gate3.RfLabel}");
+
+        // 4) Cháy thật: [1, 0.88, 0.18, 46.0, 55.0, 1800.0] -> level = 4, rf_label = 1
+        var v4 = realService.Predict(smoke: 0f, gas: 1800.0f, co: 0f, temp: 46.0f, humidity: 55.0f, aqi: 0f,
+            detected: true, yoloClass: 1, yoloConf: 0.88f, bboxArea: 0.18f);
+        var gate4 = fusionService.EvaluateFinalLevel(v4.PredictedLevel, FireRiskClass.FireConfirmed, 1, true, 0.88f, 46.0f, 1800.0f, evalOptions);
+        _output.WriteLine($"Vector 4 (Real fire): RF={v4.PredictedLevel}, Prob={v4.Confidence:F4} => Gate Level={gate4.Level}, RfLabel={gate4.RfLabel}");
 
         // Assert
-        Assert.Equal("ONNX-RandomForest", fakeFireResult.ModelSource);
-        Assert.Equal(0, fakeFireResult.RawLabel);
-        Assert.Equal(FireRiskClass.Safe, fakeFireResult.RiskClass);
+        Assert.Equal(0, v1.PredictedLevel);
+        Assert.Equal(0, gate1.Level);
+        Assert.Equal(0, gate1.RfLabel);
+        Assert.True(gate1.IsAntiFalseAlarmTriggered);
 
-        Assert.Equal("ONNX-RandomForest", earlyFireResult.ModelSource);
-        Assert.Equal(1, earlyFireResult.RawLabel);
-        Assert.True(earlyFireResult.FireProbability >= 0.5f);
+        Assert.Equal(1, v2.PredictedLevel);
+        Assert.Equal(1, gate2.Level);
+        Assert.Equal(1, gate2.RfLabel);
+
+        Assert.Equal(2, v3.PredictedLevel);
+        Assert.Equal(2, gate3.Level);
+        Assert.Equal(1, gate3.RfLabel);
+
+        Assert.Equal(4, v4.PredictedLevel);
+        Assert.Equal(4, gate4.Level);
+        Assert.Equal(1, gate4.RfLabel);
+
+        Assert.Contains(logs, m => m.StartsWith("[RF-DIAG] float_input[1x6]=[") && m.Contains("Probs=[P0=") && m.Contains("PredictedLevel="));
     }
 
     [Fact]
@@ -288,16 +306,10 @@ public class RandomForestServiceTests
             smoke: 0f, gas: 450f, co: 0f, temp: 54.5f, humidity: 60f, aqi: 0f,
             detected: true, yoloClass: 1, yoloConf: 0.55f, bboxArea: 0.0811f);
 
-        // Assert
-        Assert.Contains(defaultLogs, m => m.StartsWith("[RF-DIAG] float_input[1x6]=[") && m.Contains("RfFireThreshold=0.50"));
-        Assert.Contains(demoLogs, m => m.StartsWith("[RF-DIAG] float_input[1x6]=[") && m.Contains("RfFireThreshold=0.40"));
-        Assert.Equal(defaultResult.FireProbability, demoResult.FireProbability);
-        if (defaultResult.FireProbability >= 0.40f && defaultResult.FireProbability < 0.50f)
-        {
-            Assert.Equal(0, defaultResult.RawLabel);
-            Assert.Equal(1, demoResult.RawLabel);
-            Assert.NotEqual(FireRiskClass.Safe, demoResult.RiskClass);
-        }
+        // Assert: với model 5 lớp mới, log [RF-DIAG] in đầy đủ mảng 5 xác suất P0..P4 và PredictedLevel
+        Assert.Contains(defaultLogs, m => m.StartsWith("[RF-DIAG] float_input[1x6]=[") && m.Contains("Probs=[P0=") && m.Contains("PredictedLevel="));
+        Assert.Contains(demoLogs, m => m.StartsWith("[RF-DIAG] float_input[1x6]=[") && m.Contains("PredictedLevel="));
+        Assert.Equal(defaultResult.PredictedLevel, demoResult.PredictedLevel);
 
         defaultService.Dispose();
         demoService.Dispose();
@@ -324,18 +336,17 @@ public class RandomForestServiceTests
 
     [Theory]
     [InlineData(0, FireRiskClass.Safe, 0, false, 0f, 28f, 120f, 0, false)]             // Level 0: An toàn
-    [InlineData(0, FireRiskClass.Safe, 0, false, 0f, 42f, 200f, 1, false)]             // Level 1: Nhiệt độ cao bất thường (>= 40°C, không có lửa)
-    [InlineData(0, FireRiskClass.Safe, 0, false, 0f, 30f, 1600f, 2, false)]            // Level 2: Rò rỉ gas (>= 1500 ppm)
-    [InlineData(0, FireRiskClass.Safe, 0, false, 0f, 43f, 700f, 3, false)]             // Level 3: Tổ hợp nhiệt cao + khí tăng
-    [InlineData(0, FireRiskClass.Safe, 2, true, 0.70f, 30f, 200f, 3, false)]           // Level 3: Khói từ vision
-    [InlineData(0, FireRiskClass.HighRisk, 1, true, 0.88f, 28f, 310f, 0, true)]        // Anti-False-Alarm: Ảnh lửa giả trên điện thoại (nhiệt < 40, gas an toàn) -> ép 0
-    [InlineData(1, FireRiskClass.MediumRisk, 1, true, 0.85f, 29f, 250f, 0, true)]      // Anti-False-Alarm: RF=1 + lửa giả nhưng cảm biến an toàn -> ép 0
-    [InlineData(1, FireRiskClass.MediumRisk, 0, false, 0f, 35f, 650f, 4, false)]       // Level 4: RF=1 + khí vượt ngưỡng nguy hiểm (>= 600)
-    [InlineData(0, FireRiskClass.LowRisk, 1, true, 0.55f, 54.5f, 450f, 4, false)]      // Level 4: YOLO lửa + nhiệt >= 40°C
-    [InlineData(1, FireRiskClass.HighRisk, 1, true, 0.75f, 38f, 650f, 4, false)]       // Level 4: FinalLabel=1 + lửa vision + khí xác nhận
-    [InlineData(1, FireRiskClass.FireConfirmed, 0, false, 0f, 55f, 1800f, 4, false)]   // Level 4: FireConfirmed + nhiệt/khí cực cao
+    [InlineData(1, FireRiskClass.LowRisk, 0, false, 0f, 42f, 200f, 1, false)]          // Level 1: Nhiệt độ cao (>= 40°C, không lửa)
+    [InlineData(2, FireRiskClass.MediumRisk, 0, false, 0f, 30f, 1600f, 2, false)]      // Level 2: Rò rỉ gas (>= 1500 ppm)
+    [InlineData(3, FireRiskClass.HighRisk, 2, true, 0.70f, 30f, 200f, 3, false)]       // Level 3: Khói từ vision
+    [InlineData(3, FireRiskClass.HighRisk, 0, false, 0f, 43f, 700f, 3, false)]         // Level 3: Tổ hợp nhiệt cao + khí tăng
+    [InlineData(0, FireRiskClass.HighRisk, 1, true, 0.92f, 35.5f, 285f, 0, true)]      // Anti-False-Alarm: Ảnh lửa giả (< 40°C và < 1500 ppm) -> ép 0
+    [InlineData(4, FireRiskClass.FireConfirmed, 1, true, 0.85f, 29f, 250f, 0, true)]   // Anti-False-Alarm: RF=4 + YOLO lửa nhưng cảm biến an toàn -> ép 0
+    [InlineData(4, FireRiskClass.HighRisk, 0, false, 0f, 35f, 650f, 3, false)]         // Cổng bảo vệ Level 4: thiếu xác nhận vật lý (>=40°C hoặc >=1500ppm) -> hạ 3
+    [InlineData(4, FireRiskClass.FireConfirmed, 1, true, 0.88f, 46f, 1800f, 4, false)] // Level 4: Cháy thật có xác nhận vật lý (>=40°C & >=1500ppm)
+    [InlineData(4, FireRiskClass.HighRisk, 1, true, 0.75f, 42f, 400f, 4, false)]       // Level 4: Cháy thật có nhiệt >= 40°C xác nhận
     public void RfAlertLevelEvaluator_EvaluatesPriorityLevelsZeroToFour(
-        int rfFinalLabel,
+        int rfPredictedLevel,
         FireRiskClass fusionClass,
         int yoloClass,
         bool visionDetected,
@@ -347,7 +358,7 @@ public class RandomForestServiceTests
     {
         // Act
         var result = RfAlertLevelEvaluator.EvaluateWithDetail(
-            rfFinalLabel,
+            rfPredictedLevel,
             fusionClass,
             yoloClass,
             visionDetected,
@@ -358,6 +369,6 @@ public class RandomForestServiceTests
         // Assert
         Assert.Equal(expectedLevel, result.Level);
         Assert.Equal(expectedAntiFalseAlarm, result.IsAntiFalseAlarmTriggered);
-        Assert.Equal(expectedLevel == 0 ? 0 : 1, result.Level == 0 ? 0 : 1);
+        Assert.Equal(expectedLevel == 0 ? 0 : 1, result.RfLabel);
     }
 }

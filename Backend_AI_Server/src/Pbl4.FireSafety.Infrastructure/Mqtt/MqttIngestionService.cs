@@ -516,7 +516,9 @@ public class MqttIngestionService : BackgroundService
             effectiveYoloClass,
             visionDto.Detected,
             visionDto.YoloConf,
+            visionDto.BboxArea,
             cachedSensor?.Temp ?? 28f,
+            cachedSensor?.Humidity ?? 60f,
             cachedSensor?.MqGasPpm ?? 0f);
     }
 
@@ -843,7 +845,9 @@ public class MqttIngestionService : BackgroundService
             effectiveYoloClass,
             freshVision?.Detected ?? false,
             freshVision?.YoloConf ?? 0f,
+            freshVision?.BboxArea ?? 0f,
             payload.Temp,
+            payload.Humidity,
             payload.MqGasPpm);
     }
 
@@ -854,7 +858,9 @@ public class MqttIngestionService : BackgroundService
         int yoloClass,
         bool visionDetected,
         float yoloConf,
+        float bboxArea,
         float tempC,
+        float humidityPct,
         float mqGasPpm)
     {
         if (_mqttClient == null || !_mqttClient.IsConnected)
@@ -867,8 +873,8 @@ public class MqttIngestionService : BackgroundService
             ? "pbl4/rf-status"
             : _mqttOptions.RfStatusTopic;
 
-        var evalResult = RfAlertLevelEvaluator.EvaluateWithDetail(
-            sensorAiResult.RawLabel,
+        var evalResult = _fusionService.EvaluateFinalLevel(
+            sensorAiResult.PredictedLevel,
             fusionResult.FinalClass,
             yoloClass,
             visionDetected,
@@ -877,24 +883,29 @@ public class MqttIngestionService : BackgroundService
             mqGasPpm,
             _aiModelOptions);
         var level = evalResult.Level;
+        var rfLabel = evalResult.RfLabel;
+        var prob = MathF.Round(sensorAiResult.Confidence, 4);
 
         if (evalResult.IsAntiFalseAlarmTriggered)
         {
             _logger.LogWarning(
-                "🛡️ [ANTI-FALSE-ALARM] Ép level=0 (rf_label=0) cho [{DeviceId}] do thiếu xác nhận cảm biến vật lý | temp_c={Temp:F1}, gas_ppm={Gas:F1}, yolo_class={YoloClass}, prob={Prob:F2}",
+                "🛡️ [ANTI-FALSE-ALARM] Ép level=0 (rf_label=0) cho [{DeviceId}] | Inputs: yolo_class={YoloClass}, yolo_conf={YoloConf:F2}, bbox_area={BboxArea:F4}, temp_c={Temp:F1}, humidity_pct={Humidity:F1}, gas_smoke_ppm={Gas:F1} | RF_Prob={Prob:F2}",
                 targetDeviceId,
-                tempC,
-                mqGasPpm,
                 yoloClass,
-                sensorAiResult.FireProbability);
+                yoloConf,
+                bboxArea,
+                tempC,
+                humidityPct,
+                mqGasPpm,
+                prob);
         }
 
         var statusPayload = new RfStatusPayloadDto
         {
             DeviceId = targetDeviceId,
             Level = level,
-            RfLabel = level == 0 ? 0 : 1,
-            Prob = MathF.Round(sensorAiResult.FireProbability, 4)
+            RfLabel = rfLabel,
+            Prob = prob
         };
 
         var json = JsonSerializer.Serialize(statusPayload);
@@ -918,28 +929,30 @@ public class MqttIngestionService : BackgroundService
             {
                 _lastRfStatusByDevice[targetDeviceId] = (level, utcNow);
                 _logger.LogInformation(
-                    "📤 [MQTT-RF] Publish [{Topic}] => device_id={DeviceId}, level={Level}, rf_label={RfLabel}, prob={Prob:F2}, temp_c={Temp:F1}, gas_ppm={Gas:F1}, yolo_class={YoloClass}",
+                    "📤 [MQTT-RF] Publish [{Topic}] => device_id={DeviceId}, level={Level}, rf_label={RfLabel}, prob={Prob:F2}, yolo_class={YoloClass}, yolo_conf={YoloConf:F2}, temp_c={Temp:F1}, gas_smoke_ppm={Gas:F1}",
                     rfTopic,
                     targetDeviceId,
                     statusPayload.Level,
                     statusPayload.RfLabel,
                     statusPayload.Prob,
+                    yoloClass,
+                    yoloConf,
                     tempC,
-                    mqGasPpm,
-                    yoloClass);
+                    mqGasPpm);
             }
             else
             {
                 _logger.LogDebug(
-                    "📤 [MQTT-RF] Publish [{Topic}] => device_id={DeviceId}, level={Level}, rf_label={RfLabel}, prob={Prob:F2}, temp_c={Temp:F1}, gas_ppm={Gas:F1}, yolo_class={YoloClass}",
+                    "📤 [MQTT-RF] Publish [{Topic}] => device_id={DeviceId}, level={Level}, rf_label={RfLabel}, prob={Prob:F2}, yolo_class={YoloClass}, yolo_conf={YoloConf:F2}, temp_c={Temp:F1}, gas_smoke_ppm={Gas:F1}",
                     rfTopic,
                     targetDeviceId,
                     statusPayload.Level,
                     statusPayload.RfLabel,
                     statusPayload.Prob,
+                    yoloClass,
+                    yoloConf,
                     tempC,
-                    mqGasPpm,
-                    yoloClass);
+                    mqGasPpm);
             }
         }
         catch (Exception ex)

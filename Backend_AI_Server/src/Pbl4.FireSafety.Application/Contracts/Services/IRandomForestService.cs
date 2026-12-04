@@ -19,10 +19,16 @@ public record SensorInferenceResult
     /// <summary>Tên hoặc phiên bản mô hình thực thi suy luận.</summary>
     public string ModelSource { get; init; } = string.Empty;
 
-    /// <summary>Nhãn thô trả về từ ONNX (0 = Không cháy, 1 = Cháy).</summary>
+    /// <summary>Mức độ dự đoán trực tiếp từ mô hình (0..4).</summary>
+    public int PredictedLevel { get; init; }
+
+    /// <summary>Cờ nhị phân tương thích ngược: 0 khi PredictedLevel == 0, ngược lại 1.</summary>
+    public int RfLabel { get; init; }
+
+    /// <summary>Nhãn thô trả về từ ONNX (0..4 với mô hình 5 lớp, 0/1 với mô hình nhị phân).</summary>
     public int RawLabel { get; init; }
 
-    /// <summary>Xác suất lớp cháy (prob_1) trả về từ mô hình.</summary>
+    /// <summary>Xác suất tin cậy chính (max(P0..P4) cho mô hình 5 lớp, P1 cho mô hình nhị phân).</summary>
     public float FireProbability { get; init; }
 }
 
