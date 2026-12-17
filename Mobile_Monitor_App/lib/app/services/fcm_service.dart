@@ -1,0 +1,86 @@
+import 'package:audioplayers/audioplayers.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart';
+import 'package:get/get.dart';
+import 'package:vibration/vibration.dart';
+
+// BẮT BUỘC: Hàm này phải nằm ngoài Class (Top-level function)
+// @pragma('vm:entry-point') giúp Dart giữ lại hàm này khi biên dịch Native Android
+@pragma('vm:entry-point')
+Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
+  try {
+    await Firebase.initializeApp();
+  } catch (e) {
+    debugPrint('[FCM] Background Firebase init error: $e');
+  }
+  debugPrint('[FCM] Nhận cảnh báo ngầm từ hệ thống: ${message.messageId}');
+
+  // Kích hoạt còi và rung ngay cả khi app đang tắt
+  await FcmService.triggerAlarm();
+}
+
+class FcmService {
+  static final AudioPlayer _audioPlayer = AudioPlayer();
+  static final RxBool isAlarmPlaying = false.obs;
+
+  static Future<void> init() async {
+    FirebaseMessaging messaging = FirebaseMessaging.instance;
+
+    // Yêu cầu quyền hiển thị thông báo (bắt buộc trên Android 13+ và iOS)
+    await messaging.requestPermission(
+      alert: true,
+      badge: true,
+      sound: true,
+    );
+
+    // 1. Lắng nghe thông báo khi app đang bị đóng hoặc chạy ngầm (Background/Terminated)
+    FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
+
+    // 2. Lắng nghe thông báo khi app đang mở trên màn hình (Foreground)
+    FirebaseMessaging.onMessage.listen((RemoteMessage message) {
+      debugPrint('[FCM] Nhận cảnh báo khi đang mở app: ${message.messageId}');
+      triggerAlarm();
+    });
+  }
+
+  /// Kích hoạt phần cứng thiết bị (Loa & Cục rung)
+  static Future<void> triggerAlarm() async {
+    // Tránh phát chồng/reset âm thanh liên tục nếu còi đang kêu
+    if (isAlarmPlaying.value) return;
+    isAlarmPlaying.value = true;
+
+    // 1. Kích hoạt chế độ rung (Vibration)
+    try {
+      final hasVibrator = await Vibration.hasVibrator();
+      if (hasVibrator == true) {
+        Vibration.vibrate(pattern: [0, 1000, 500, 1000, 500, 1000]);
+      }
+    } catch (e) {
+      debugPrint('[Alarm] Lỗi kích hoạt rung: $e');
+    }
+
+    // 2. Kích hoạt còi báo động (AudioPlayers)
+    try {
+      await _audioPlayer.setReleaseMode(ReleaseMode.loop);
+      await _audioPlayer.play(AssetSource('sounds/alarm.wav'));
+    } catch (e) {
+      debugPrint('[Alarm] Lỗi phát âm thanh báo động: $e');
+    }
+  }
+
+  /// Tắt còi và dừng rung
+  static Future<void> stopAlarm() async {
+    isAlarmPlaying.value = false;
+    try {
+      await _audioPlayer.stop();
+    } catch (e) {
+      debugPrint('[Alarm] Lỗi dừng âm thanh: $e');
+    }
+    try {
+      await Vibration.cancel();
+    } catch (e) {
+      debugPrint('[Alarm] Lỗi dừng rung: $e');
+    }
+  }
+}
