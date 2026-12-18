@@ -38,11 +38,11 @@ public readonly record struct RfAlertLevelResult(
 /// kết hợp lớp bảo vệ chống báo cháy giả đa phương thức (Anti-False-Alarm Gate) và hysteresis cho mức T1.
 ///
 /// Quy ước mức độ:
-///   0 = AN TOAN (hoặc ảnh lửa giả từ YOLO khi nhiệt độ &lt; 40.0°C và khí &lt; ngưỡng rò rỉ)
+///   0 = AN TOAN (hoặc ảnh lửa giả từ YOLO khi nhiệt độ &lt; 40.0°C và khí &lt; 1000 ppm)
 ///   1 = NHIET CAO (kích hoạt khi &gt;= 40.0°C hoặc cảnh báo sớm từ RF; giữ ổn định tới khi &lt; 38.0°C)
-///   2 = RO RI GAS (&gt;= 1500 ppm không có lửa)
+///   2 = RO RI GAS (&gt;= 1000 ppm không có lửa)
 ///   3 = NGUY HIEM (khói hoặc tổ hợp bất thường)
-///   4 = CHAY! (chỉ cho phép khi có xác nhận vật lý: temp_c &gt;= 40.0 HOẶC gas_smoke_ppm &gt;= 1500)
+///   4 = CHAY! (chỉ cho phép khi có xác nhận vật lý: temp_c &gt;= 40.0 HOẶC gas_smoke_ppm &gt;= 1000)
 /// </summary>
 public static class RfAlertLevelEvaluator
 {
@@ -55,7 +55,7 @@ public static class RfAlertLevelEvaluator
         float releaseTempThreshold = opt.HighTempHysteresisReleaseCelsius > 0
             ? Math.Min(opt.HighTempHysteresisReleaseCelsius, highTempThreshold)
             : Math.Min(38f, highTempThreshold);
-        float gasLeakThreshold = opt.GasLeakThresholdPpm > 0 ? opt.GasLeakThresholdPpm : 1500f;
+        float gasLeakThreshold = opt.GasLeakThresholdPpm > 0 ? opt.GasLeakThresholdPpm : 1000f;
         return new ActiveThresholds(highTempThreshold, releaseTempThreshold, gasLeakThreshold);
     }
 
@@ -120,7 +120,7 @@ public static class RfAlertLevelEvaluator
             return new RfAlertLevelResult(0, RfLabel: 0, IsAntiFalseAlarmTriggered: true);
         }
 
-        // 3. Chỉ cho phép level = 4 (CHÁY!) khi có xác nhận vật lý (temp_c >= 40.0 HOẶC gas_smoke_ppm >= 1500)
+        // 3. Chỉ cho phép level = 4 (CHÁY!) khi có xác nhận vật lý (temp_c >= 40.0 HOẶC gas_smoke_ppm >= 1000)
         if (level == 4 && !hasPhysicalConfirmation)
         {
             level = 3;

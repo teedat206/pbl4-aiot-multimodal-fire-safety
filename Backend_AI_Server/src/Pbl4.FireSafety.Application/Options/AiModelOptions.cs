@@ -34,14 +34,14 @@ public sealed class AiModelOptions
     public bool EnableRfDiagnosticLogging { get; set; } = false;
 
     /// <summary>
-    /// Ngưỡng khí gas thống nhất (ppm) để xếp mức cảnh báo rò rỉ gas (level = 2 / T2) và xác nhận vật lý T4. Mặc định 1500 ppm.
+    /// Ngưỡng khí gas thống nhất (ppm) để xếp mức cảnh báo rò rỉ gas (level = 2 / T2) và xác nhận vật lý T4. Mặc định 1000 ppm.
     /// </summary>
-    public float GasLeakThresholdPpm { get; set; } = 1500.0f;
+    public float GasLeakThresholdPpm { get; set; } = 1000.0f;
 
     /// <summary>
-    /// Đồng bộ cùng mốc ngưỡng gas thống nhất (1500 ppm); giữ lại để tương thích ngược cấu hình cũ.
+    /// Đồng bộ cùng mốc ngưỡng gas thống nhất (1000 ppm); giữ lại để tương thích ngược cấu hình cũ.
     /// </summary>
-    public float ElevatedGasThresholdPpm { get; set; } = 1500.0f;
+    public float ElevatedGasThresholdPpm { get; set; } = 1000.0f;
 
     /// <summary>
     /// Ngưỡng nhiệt độ cao bất thường (°C) để xếp mức cảnh báo nhiệt (level = 1). Mặc định 40.0°C.

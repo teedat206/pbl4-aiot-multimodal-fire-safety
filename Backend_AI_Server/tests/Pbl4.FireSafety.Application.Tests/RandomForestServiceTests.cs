@@ -337,14 +337,15 @@ public class RandomForestServiceTests
     [Theory]
     [InlineData(0, FireRiskClass.Safe, 0, false, 0f, 28f, 120f, 0, false)]             // Level 0: An toàn
     [InlineData(1, FireRiskClass.LowRisk, 0, false, 0f, 42f, 200f, 1, false)]          // Level 1: Nhiệt độ cao (>= 40°C, không lửa)
-    [InlineData(2, FireRiskClass.MediumRisk, 0, false, 0f, 30f, 1600f, 2, false)]      // Level 2: Rò rỉ gas (>= 1500 ppm)
+    [InlineData(2, FireRiskClass.MediumRisk, 0, false, 0f, 30f, 1600f, 2, false)]      // Level 2: Rò rỉ gas (>= 1000 ppm)
     [InlineData(3, FireRiskClass.HighRisk, 2, true, 0.70f, 30f, 200f, 3, false)]       // Level 3: Khói từ vision
     [InlineData(3, FireRiskClass.HighRisk, 0, false, 0f, 43f, 700f, 3, false)]         // Level 3: Tổ hợp nhiệt cao + khí tăng
-    [InlineData(0, FireRiskClass.HighRisk, 1, true, 0.92f, 35.5f, 285f, 0, true)]      // Anti-False-Alarm: Ảnh lửa giả (< 40°C và < 1500 ppm) -> ép 0
+    [InlineData(0, FireRiskClass.HighRisk, 1, true, 0.92f, 35.5f, 285f, 0, true)]      // Anti-False-Alarm: Ảnh lửa giả (< 40°C và < 1000 ppm) -> ép 0
     [InlineData(4, FireRiskClass.FireConfirmed, 1, true, 0.85f, 29f, 250f, 0, true)]   // Anti-False-Alarm: RF=4 + YOLO lửa nhưng cảm biến an toàn -> ép 0
-    [InlineData(4, FireRiskClass.HighRisk, 0, false, 0f, 35f, 650f, 3, false)]         // Cổng bảo vệ Level 4: thiếu xác nhận vật lý (>=40°C hoặc >=1500ppm) -> hạ 3
-    [InlineData(4, FireRiskClass.FireConfirmed, 1, true, 0.88f, 46f, 1800f, 4, false)] // Level 4: Cháy thật có xác nhận vật lý (>=40°C & >=1500ppm)
+    [InlineData(4, FireRiskClass.HighRisk, 0, false, 0f, 35f, 650f, 3, false)]         // Cổng bảo vệ Level 4: thiếu xác nhận vật lý (>=40°C hoặc >=1000ppm) -> hạ 3
+    [InlineData(4, FireRiskClass.FireConfirmed, 1, true, 0.88f, 46f, 1800f, 4, false)] // Level 4: Cháy thật có xác nhận vật lý (>=40°C & >=1000ppm)
     [InlineData(4, FireRiskClass.HighRisk, 1, true, 0.75f, 42f, 400f, 4, false)]       // Level 4: Cháy thật có nhiệt >= 40°C xác nhận
+    [InlineData(4, FireRiskClass.HighRisk, 1, true, 0.80f, 30f, 1050f, 4, false)]      // Level 4: Cháy thật có gas >= 1000 ppm xác nhận
     public void RfAlertLevelEvaluator_EvaluatesPriorityLevelsZeroToFour(
         int rfPredictedLevel,
         FireRiskClass fusionClass,
@@ -455,7 +456,7 @@ public class RandomForestServiceTests
     [Fact]
     public void EvaluateWithDetail_T1Hysteresis_DoesNotAffectT2ToT4OrAntiFalseAlarm()
     {
-        // Gas >= 1500 ppm dù temp < 40 và prev=1 vẫn lên T2 bình thường
+        // Gas >= 1000 ppm dù temp < 40 và prev=1 vẫn lên T2 bình thường
         var t2 = RfAlertLevelEvaluator.EvaluateWithDetail(2, FireRiskClass.MediumRisk, 0, false, 0f, 39.0f, 1600f, previousLevel: 1);
         Assert.Equal(2, t2.Level);
 
@@ -470,14 +471,14 @@ public class RandomForestServiceTests
     }
 
     [Fact]
-    public void GasThresholds_RoomBaseline280_T2Above1500_AndDropToT0_AreConsistent()
+    public void GasThresholds_RoomBaseline280_T2Above1000_AndDropToT0_AreConsistent()
     {
         var thresholds = RfAlertLevelEvaluator.GetActiveThresholds();
-        Assert.Equal(1500.0f, thresholds.GasLeakThresholdPpm);
+        Assert.Equal(1000.0f, thresholds.GasLeakThresholdPpm);
         Assert.Equal(40.0f, thresholds.TempThresholdC);
 
-        // 1. Nền phòng ~280 ppm (hoặc mức trung gian < 1500 ppm khi RF=0) -> T0 An toàn, không chứa "vượt ngưỡng"/"vượt mốc"
-        foreach (var safeGas in new[] { 280.0f, 507.1f, 859.7f, 1227.3f })
+        // 1. Nền phòng ~280 ppm và các mức < 1000 ppm (kể cả biên 999.9 ppm) khi RF=0 -> T0 An toàn
+        foreach (var safeGas in new[] { 280.0f, 507.1f, 859.7f, 999.9f })
         {
             var resSafe = RfAlertLevelEvaluator.EvaluateWithDetail(0, FireRiskClass.Safe, 0, false, 0f, 27.6f, safeGas, previousLevel: null);
             var decSafe = RfAlertLevelEvaluator.BuildDecisionText(resSafe, 27.6f, safeGas, "Không phát hiện lửa");
@@ -488,21 +489,21 @@ public class RandomForestServiceTests
             Assert.DoesNotContain("vượt mốc", decSafe, StringComparison.OrdinalIgnoreCase);
         }
 
-        // 2. Vượt ngưỡng T2 (>= 1500 ppm, ví dụ 1500.0 & 3103.1 ppm) -> T2 + đúng mốc 1500 ppm
-        foreach (var leakGas in new[] { 1500.0f, 3103.1f })
+        // 2. Vượt ngưỡng T2 (>= 1000 ppm, ví dụ 1000.0, 1227.3 & 3103.1 ppm; kể cả khi RF=0) -> T2 + đúng mốc 1000 ppm
+        foreach (var leakGas in new[] { 1000.0f, 1227.3f, 3103.1f })
         {
-            var resLeak = RfAlertLevelEvaluator.EvaluateWithDetail(2, FireRiskClass.MediumRisk, 0, false, 0f, 27.5f, leakGas, previousLevel: 0);
+            var resLeak = RfAlertLevelEvaluator.EvaluateWithDetail(0, FireRiskClass.Safe, 0, false, 0f, 27.5f, leakGas, previousLevel: 0);
             var decLeak = RfAlertLevelEvaluator.BuildDecisionText(resLeak, 27.5f, leakGas, "Không phát hiện lửa");
 
             Assert.Equal(2, resLeak.Level);
-            Assert.Contains("vượt mốc 1500 ppm", decLeak);
+            Assert.Contains("vượt mốc 1000 ppm", decLeak);
         }
 
-        // Safeguard: Nếu RF=2 khi gas < 1500 ppm thì KHÔNG được ghi "vượt mốc 1500 ppm"
-        var earlyT2 = RfAlertLevelEvaluator.EvaluateWithDetail(2, FireRiskClass.MediumRisk, 0, false, 0f, 27.5f, 1450.0f, previousLevel: 0);
-        var decEarlyT2 = RfAlertLevelEvaluator.BuildDecisionText(earlyT2, 27.5f, 1450.0f, "Không phát hiện lửa");
+        // Safeguard: Nếu RF=2 khi gas < 1000 ppm thì KHÔNG được ghi "vượt mốc 1000 ppm"
+        var earlyT2 = RfAlertLevelEvaluator.EvaluateWithDetail(2, FireRiskClass.MediumRisk, 0, false, 0f, 27.5f, 950.0f, previousLevel: 0);
+        var decEarlyT2 = RfAlertLevelEvaluator.BuildDecisionText(earlyT2, 27.5f, 950.0f, "Không phát hiện lửa");
         Assert.Equal(2, earlyT2.Level);
-        Assert.DoesNotContain("vượt mốc 1500", decEarlyT2);
+        Assert.DoesNotContain("vượt mốc 1000", decEarlyT2);
         Assert.Contains("cảnh báo sớm T2", decEarlyT2);
 
         // 3. Khi gas hạ từ T2 (3103.1 ppm) về T0 (280 ppm, nhiệt < 38°C) -> quay về T0 An toàn, sạch chuỗi "vượt ngưỡng"

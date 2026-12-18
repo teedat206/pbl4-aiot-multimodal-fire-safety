@@ -153,7 +153,7 @@ public record TelemetryBroadcastDto
 
     /// <summary>Ngưỡng khí gas thống nhất (ppm) đang áp dụng cho T2, dùng để Frontend vẽ đường tham chiếu đồng bộ.</summary>
     [JsonPropertyName("gasThresholdPpm")]
-    public float GasThresholdPpm { get; init; } = 1500.0f;
+    public float GasThresholdPpm { get; init; } = 1000.0f;
 
     /// <summary>Ngưỡng nhiệt độ (°C) đang áp dụng cho T1, dùng để Frontend vẽ đường tham chiếu đồng bộ.</summary>
     [JsonPropertyName("tempThresholdC")]
@@ -166,7 +166,7 @@ public record TelemetryBroadcastDto
 public record ActiveThresholdsDto
 {
     [JsonPropertyName("gasThresholdPpm")]
-    public float GasThresholdPpm { get; init; } = 1500.0f;
+    public float GasThresholdPpm { get; init; } = 1000.0f;
 
     [JsonPropertyName("tempThresholdC")]
     public float TempThresholdC { get; init; } = 40.0f;
