@@ -1,6 +1,9 @@
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 using Pbl4.FireSafety.Application.Contracts.Services;
 using Pbl4.FireSafety.Application.DTOs;
+using Pbl4.FireSafety.Application.Features.Decision;
+using Pbl4.FireSafety.Application.Options;
 using Pbl4.FireSafety.Domain.Enums;
 using Pbl4.FireSafety.Domain.Models;
 
@@ -46,6 +49,22 @@ public class TelemetryController : ControllerBase
         {
             total = recent.Count,
             data = recent
+        });
+    }
+
+    /// <summary>
+    /// Trả về bộ ngưỡng cảnh báo thống nhất đang hiệu lực tại Backend để Frontend vẽ đường tham chiếu đồng bộ.
+    /// </summary>
+    [HttpGet("thresholds")]
+    [ProducesResponseType(typeof(ActiveThresholdsDto), StatusCodes.Status200OK)]
+    public IActionResult GetThresholds([FromServices] IOptions<AiModelOptions> aiOptions)
+    {
+        var active = RfAlertLevelEvaluator.GetActiveThresholds(aiOptions.Value);
+        return Ok(new ActiveThresholdsDto
+        {
+            GasThresholdPpm = active.GasLeakThresholdPpm,
+            TempThresholdC = active.TempThresholdC,
+            TempReleaseC = active.TempReleaseC
         });
     }
 

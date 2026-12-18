@@ -16,6 +16,15 @@ public enum T1TriggerReason
 }
 
 /// <summary>
+/// Bộ ngưỡng cảnh báo hợp lệ đã chuẩn hóa từ cấu hình AiModelOptions.
+/// Dùng chung một nguồn chân lý cho Rule đánh giá, chuỗi decision, và Frontend reference lines.
+/// </summary>
+public readonly record struct ActiveThresholds(
+    float TempThresholdC,
+    float TempReleaseC,
+    float GasLeakThresholdPpm);
+
+/// <summary>
 /// Kết quả đánh giá mức độ cảnh báo 0–4 kèm cờ chống báo cháy giả đa phương thức và lý do mức T1.
 /// </summary>
 public readonly record struct RfAlertLevelResult(
@@ -38,6 +47,17 @@ public readonly record struct RfAlertLevelResult(
 public static class RfAlertLevelEvaluator
 {
     private static readonly CultureInfo ViCulture = new("vi-VN");
+
+    public static ActiveThresholds GetActiveThresholds(AiModelOptions? options = null)
+    {
+        var opt = options ?? new AiModelOptions();
+        float highTempThreshold = opt.HighTempThresholdCelsius > 0 ? opt.HighTempThresholdCelsius : 40f;
+        float releaseTempThreshold = opt.HighTempHysteresisReleaseCelsius > 0
+            ? Math.Min(opt.HighTempHysteresisReleaseCelsius, highTempThreshold)
+            : Math.Min(38f, highTempThreshold);
+        float gasLeakThreshold = opt.GasLeakThresholdPpm > 0 ? opt.GasLeakThresholdPpm : 1500f;
+        return new ActiveThresholds(highTempThreshold, releaseTempThreshold, gasLeakThreshold);
+    }
 
     public static int Evaluate(
         int rfPredictedLevel,
@@ -73,12 +93,10 @@ public static class RfAlertLevelEvaluator
         AiModelOptions? options = null,
         int? previousLevel = null)
     {
-        var opt = options ?? new AiModelOptions();
-        float gasLeakThreshold = opt.GasLeakThresholdPpm > 0 ? opt.GasLeakThresholdPpm : 1500f;
-        float highTempThreshold = opt.HighTempThresholdCelsius > 0 ? opt.HighTempThresholdCelsius : 40f;
-        float releaseTempThreshold = opt.HighTempHysteresisReleaseCelsius > 0
-            ? Math.Min(opt.HighTempHysteresisReleaseCelsius, highTempThreshold)
-            : Math.Min(38f, highTempThreshold);
+        var thresholds = GetActiveThresholds(options);
+        float gasLeakThreshold = thresholds.GasLeakThresholdPpm;
+        float highTempThreshold = thresholds.TempThresholdC;
+        float releaseTempThreshold = thresholds.TempReleaseC;
 
         bool tempExceeded = tempC >= highTempThreshold;
         bool gasExceeded = mqGasPpm >= gasLeakThreshold;
@@ -142,7 +160,8 @@ public static class RfAlertLevelEvaluator
 
     /// <summary>
     /// Sinh chuỗi decision chuẩn hóa hiển thị lên Webapp/Mobile dựa trên kết quả mức 0–4 và số đo thực.
-    /// Tuyệt đối chỉ ghi "vượt mốc {threshold} °C" khi tempC &gt;= highTempThreshold (so sánh số thực, không làm tròn).
+    /// Tuyệt đối chỉ ghi "vượt mốc {threshold} °C / ppm" khi giá trị thực &gt;= ngưỡng (so sánh số thực, không làm tròn),
+    /// và khi Level == 0 (T0) không bao giờ trả về chuỗi chứa "vượt ngưỡng" hoặc "vượt mốc".
     /// </summary>
     public static string BuildDecisionText(
         RfAlertLevelResult evalResult,
@@ -151,26 +170,39 @@ public static class RfAlertLevelEvaluator
         string aiVisionStatus,
         AiModelOptions? options = null)
     {
-        var opt = options ?? new AiModelOptions();
-        float highTempThreshold = opt.HighTempThresholdCelsius > 0 ? opt.HighTempThresholdCelsius : 40f;
-        float gasLeakThreshold = opt.GasLeakThresholdPpm > 0 ? opt.GasLeakThresholdPpm : 1500f;
-        float releaseTempThreshold = opt.HighTempHysteresisReleaseCelsius > 0
-            ? Math.Min(opt.HighTempHysteresisReleaseCelsius, highTempThreshold)
-            : Math.Min(38f, highTempThreshold);
+        var thresholds = GetActiveThresholds(options);
+        float highTempThreshold = thresholds.TempThresholdC;
+        float releaseTempThreshold = thresholds.TempReleaseC;
+        float gasLeakThreshold = thresholds.GasLeakThresholdPpm;
 
         if (evalResult.IsAntiFalseAlarmTriggered)
         {
             return "An toàn (chặn báo cháy giả: cảm biến vật lý bình thường)";
         }
 
+        if (evalResult.Level <= 0)
+        {
+            return "An toàn";
+        }
+
         return evalResult.Level switch
         {
             1 => BuildT1DecisionText(evalResult.T1Reason, tempC, highTempThreshold, releaseTempThreshold),
-            2 => string.Format(ViCulture, "Rò rỉ khí gas {0:0.0} ppm vượt mốc {1:0} ppm", gasPpm, gasLeakThreshold),
+            2 => BuildT2DecisionText(gasPpm, gasLeakThreshold),
             3 => string.Format(ViCulture, "Nguy hiểm: {0} (T={1:0.0} °C, Gas={2:0.0} ppm)", aiVisionStatus, tempC, gasPpm),
             4 => string.Format(ViCulture, "Cảnh báo cháy khẩn cấp: {0} (T={1:0.0} °C, Gas={2:0.0} ppm)", aiVisionStatus, tempC, gasPpm),
             _ => "An toàn"
         };
+    }
+
+    private static string BuildT2DecisionText(float gasPpm, float gasLeakThreshold)
+    {
+        if (gasPpm >= gasLeakThreshold)
+        {
+            return string.Format(ViCulture, "Rò rỉ khí gas {0:0.0} ppm vượt mốc {1:0} ppm", gasPpm, gasLeakThreshold);
+        }
+
+        return string.Format(ViCulture, "Nồng độ khí gas {0:0.0} ppm tăng cao (cảnh báo sớm T2)", gasPpm);
     }
 
     private static string BuildT1DecisionText(

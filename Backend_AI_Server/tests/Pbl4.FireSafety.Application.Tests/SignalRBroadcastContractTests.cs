@@ -62,6 +62,35 @@ public class SignalRBroadcastContractTests
         Assert.DoesNotContain("riskScore", json, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("\"statusLevel\":\"T1\"", json);
         Assert.Contains("\"snapshotUrl\":\"/api/snapshots/snap_20261218_143005_T1.jpg\"", json);
+        Assert.Contains("\"gasThresholdPpm\":1500", json);
+        Assert.Contains("\"tempThresholdC\":40", json);
+    }
+
+    [Fact]
+    public async Task BroadcastTelemetryAsync_T0Safe_HasNullSnapshotAndSafeDecision()
+    {
+        var fakeHub = new FakeFireSafetyHubService();
+        var dto = new TelemetryBroadcastDto
+        {
+            DeviceId = "esp32-s3-001",
+            Timestamp = DateTimeOffset.Now.ToString("O"),
+            Temperature = 27.6f,
+            Humidity = 54.8f,
+            GasPpm = 280.0f,
+            AiVisionStatus = "Không phát hiện lửa",
+            StatusLevel = "T0",
+            Decision = "An toàn",
+            SnapshotUrl = null,
+            GasThresholdPpm = 1500.0f,
+            TempThresholdC = 40.0f
+        };
+
+        await fakeHub.BroadcastTelemetryAsync(dto);
+
+        Assert.Equal("T0", fakeHub.LastTelemetry?.StatusLevel);
+        Assert.Equal("An toàn", fakeHub.LastTelemetry?.Decision);
+        Assert.Null(fakeHub.LastTelemetry?.SnapshotUrl);
+        Assert.Equal(1500.0f, fakeHub.LastTelemetry?.GasThresholdPpm);
     }
 
     [Fact]

@@ -150,6 +150,32 @@ public record TelemetryBroadcastDto
     /// <summary>False khi thiết bị Edge đang offline/stale.</summary>
     [JsonPropertyName("deviceOnline")]
     public bool DeviceOnline { get; init; } = true;
+
+    /// <summary>Ngưỡng khí gas thống nhất (ppm) đang áp dụng cho T2, dùng để Frontend vẽ đường tham chiếu đồng bộ.</summary>
+    [JsonPropertyName("gasThresholdPpm")]
+    public float GasThresholdPpm { get; init; } = 1500.0f;
+
+    /// <summary>Ngưỡng nhiệt độ (°C) đang áp dụng cho T1, dùng để Frontend vẽ đường tham chiếu đồng bộ.</summary>
+    [JsonPropertyName("tempThresholdC")]
+    public float TempThresholdC { get; init; } = 40.0f;
+}
+
+/// <summary>
+/// Ngưỡng cảnh báo đang hiệu lực tại Backend để Frontend (Flutter Web/Mobile) đồng bộ đường tham chiếu.
+/// </summary>
+public record ActiveThresholdsDto
+{
+    [JsonPropertyName("gasThresholdPpm")]
+    public float GasThresholdPpm { get; init; } = 1500.0f;
+
+    [JsonPropertyName("tempThresholdC")]
+    public float TempThresholdC { get; init; } = 40.0f;
+
+    [JsonPropertyName("tempReleaseC")]
+    public float TempReleaseC { get; init; } = 38.0f;
+
+    [JsonPropertyName("modelInputGasFormula")]
+    public string ModelInputGasFormula { get; init; } = "max(gas_smoke_ppm, co_ppm)";
 }
 
 /// <summary>

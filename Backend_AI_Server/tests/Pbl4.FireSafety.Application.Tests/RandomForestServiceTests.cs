@@ -468,4 +468,49 @@ public class RandomForestServiceTests
         var t4 = RfAlertLevelEvaluator.EvaluateWithDetail(4, FireRiskClass.FireConfirmed, 1, true, 0.85f, 41.7f, 387.1f, previousLevel: 1);
         Assert.Equal(4, t4.Level);
     }
+
+    [Fact]
+    public void GasThresholds_RoomBaseline280_T2Above1500_AndDropToT0_AreConsistent()
+    {
+        var thresholds = RfAlertLevelEvaluator.GetActiveThresholds();
+        Assert.Equal(1500.0f, thresholds.GasLeakThresholdPpm);
+        Assert.Equal(40.0f, thresholds.TempThresholdC);
+
+        // 1. Nền phòng ~280 ppm (hoặc mức trung gian < 1500 ppm khi RF=0) -> T0 An toàn, không chứa "vượt ngưỡng"/"vượt mốc"
+        foreach (var safeGas in new[] { 280.0f, 507.1f, 859.7f, 1227.3f })
+        {
+            var resSafe = RfAlertLevelEvaluator.EvaluateWithDetail(0, FireRiskClass.Safe, 0, false, 0f, 27.6f, safeGas, previousLevel: null);
+            var decSafe = RfAlertLevelEvaluator.BuildDecisionText(resSafe, 27.6f, safeGas, "Không phát hiện lửa");
+
+            Assert.Equal(0, resSafe.Level);
+            Assert.Equal("An toàn", decSafe);
+            Assert.DoesNotContain("vượt ngưỡng", decSafe, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("vượt mốc", decSafe, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // 2. Vượt ngưỡng T2 (>= 1500 ppm, ví dụ 1500.0 & 3103.1 ppm) -> T2 + đúng mốc 1500 ppm
+        foreach (var leakGas in new[] { 1500.0f, 3103.1f })
+        {
+            var resLeak = RfAlertLevelEvaluator.EvaluateWithDetail(2, FireRiskClass.MediumRisk, 0, false, 0f, 27.5f, leakGas, previousLevel: 0);
+            var decLeak = RfAlertLevelEvaluator.BuildDecisionText(resLeak, 27.5f, leakGas, "Không phát hiện lửa");
+
+            Assert.Equal(2, resLeak.Level);
+            Assert.Contains("vượt mốc 1500 ppm", decLeak);
+        }
+
+        // Safeguard: Nếu RF=2 khi gas < 1500 ppm thì KHÔNG được ghi "vượt mốc 1500 ppm"
+        var earlyT2 = RfAlertLevelEvaluator.EvaluateWithDetail(2, FireRiskClass.MediumRisk, 0, false, 0f, 27.5f, 1450.0f, previousLevel: 0);
+        var decEarlyT2 = RfAlertLevelEvaluator.BuildDecisionText(earlyT2, 27.5f, 1450.0f, "Không phát hiện lửa");
+        Assert.Equal(2, earlyT2.Level);
+        Assert.DoesNotContain("vượt mốc 1500", decEarlyT2);
+        Assert.Contains("cảnh báo sớm T2", decEarlyT2);
+
+        // 3. Khi gas hạ từ T2 (3103.1 ppm) về T0 (280 ppm, nhiệt < 38°C) -> quay về T0 An toàn, sạch chuỗi "vượt ngưỡng"
+        var resDrop = RfAlertLevelEvaluator.EvaluateWithDetail(0, FireRiskClass.Safe, 0, false, 0f, 27.5f, 280.0f, previousLevel: 2);
+        var decDrop = RfAlertLevelEvaluator.BuildDecisionText(resDrop, 27.5f, 280.0f, "Không phát hiện lửa");
+        Assert.Equal(0, resDrop.Level);
+        Assert.Equal("An toàn", decDrop);
+        Assert.DoesNotContain("vượt ngưỡng", decDrop, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("vượt mốc", decDrop, StringComparison.OrdinalIgnoreCase);
+    }
 }

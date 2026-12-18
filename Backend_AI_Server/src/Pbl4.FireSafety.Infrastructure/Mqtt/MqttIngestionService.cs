@@ -886,6 +886,7 @@ public class MqttIngestionService : BackgroundService
 
         if (_hubService != null)
         {
+            var thresholds = RfAlertLevelEvaluator.GetActiveThresholds(_aiModelOptions);
             var baseBroadcast = new TelemetryBroadcastDto
             {
                 DeviceId = payload.DeviceId,
@@ -896,7 +897,9 @@ public class MqttIngestionService : BackgroundService
                 AiVisionStatus = aiVisionStatus,
                 StatusLevel = statusLevel,
                 Decision = decisionText,
-                SnapshotUrl = null
+                SnapshotUrl = null,
+                GasThresholdPpm = thresholds.GasLeakThresholdPpm,
+                TempThresholdC = thresholds.TempThresholdC
             };
 
             var (snapshotUrl, pendingCaptureTask) = await ResolveSnapshotNonBlockingAsync(
@@ -907,12 +910,16 @@ public class MqttIngestionService : BackgroundService
                 effectiveYoloClass,
                 utcNow);
 
-            var telemetryBroadcast = baseBroadcast with { SnapshotUrl = snapshotUrl };
+            // T0 tuyệt đối không gắn snapshotUrl cũ
+            var telemetryBroadcast = baseBroadcast with
+            {
+                SnapshotUrl = evalResult.Level <= 0 ? null : snapshotUrl
+            };
             _lastBroadcastByDevice[payload.DeviceId] = telemetryBroadcast;
             await _hubService.BroadcastTelemetryAsync(telemetryBroadcast);
 
-            // Nếu AI Server phản hồi chậm (>700ms nhưng <2.5s), tiếp tục chờ nền để không làm chậm nhịp MQTT 1s/lần
-            if (pendingCaptureTask != null)
+            // Nếu AI Server phản hồi chậm (>400ms nhưng <2.5s), tiếp tục chờ nền để không làm chậm nhịp MQTT 1s/lần
+            if (evalResult.Level > 0 && pendingCaptureTask != null)
             {
                 _ = CompletePendingSnapshotAndBroadcastAsync(pendingCaptureTask, baseBroadcast);
             }
@@ -1095,15 +1102,24 @@ public class MqttIngestionService : BackgroundService
         try
         {
             var fileName = await pendingCaptureTask;
-            if (!string.IsNullOrWhiteSpace(fileName) && _hubService != null)
+            if (string.IsNullOrWhiteSpace(fileName) || _hubService == null)
             {
-                var updatedBroadcast = baseBroadcast with
-                {
-                    Timestamp = DateTimeOffset.Now.ToString("O"),
-                    SnapshotUrl = $"/api/snapshots/{fileName}"
-                };
-                await _hubService.BroadcastTelemetryAsync(updatedBroadcast);
+                return;
             }
+
+            // Không phát bù snapshot cũ nếu thiết bị hiện tại đã hạ về T0
+            if (string.Equals(baseBroadcast.StatusLevel, "T0", StringComparison.OrdinalIgnoreCase) ||
+                (_lastEvaluatedLevelByDevice.TryGetValue(baseBroadcast.DeviceId, out var currentLevel) && currentLevel <= 0))
+            {
+                return;
+            }
+
+            var updatedBroadcast = baseBroadcast with
+            {
+                Timestamp = DateTimeOffset.Now.ToString("O"),
+                SnapshotUrl = $"/api/snapshots/{fileName}"
+            };
+            await _hubService.BroadcastTelemetryAsync(updatedBroadcast);
         }
         catch (Exception ex)
         {
