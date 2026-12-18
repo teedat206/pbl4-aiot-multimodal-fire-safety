@@ -111,32 +111,37 @@ public record VisionPayloadDto
 }
 
 /// <summary>
-/// Payload được SignalR broadcast xuống Mobile App (ReceiveTelemetry).
-/// Chứa đầy đủ thông tin cảm biến + kết quả phân loại AI.
+/// Payload chuẩn được SignalR broadcast xuống Flutter Web / Mobile App qua sự kiện ReceiveTelemetry.
+/// Chỉ chứa dữ liệu thật (KHÔNG gửi riskScore).
 /// </summary>
 public record TelemetryBroadcastDto
 {
+    [JsonPropertyName("deviceId")]
     public string DeviceId { get; init; } = string.Empty;
-    public float Smoke { get; init; }
-    public float Gas { get; init; }
-    public float Co { get; init; }
-    public float Temp { get; init; }
+
+    [JsonPropertyName("timestamp")]
+    public string Timestamp { get; init; } = DateTimeOffset.Now.ToString("O");
+
+    [JsonPropertyName("temperature")]
+    public float Temperature { get; init; }
+
+    [JsonPropertyName("humidity")]
     public float Humidity { get; init; }
-    public float Aqi { get; init; }
 
-    /// <summary>Mã lớp YOLO hiện tại (0 = None, 1 = Fire, 2 = Smoke).</summary>
-    public int YoloClass { get; init; }
+    [JsonPropertyName("gasPpm")]
+    public float GasPpm { get; init; }
 
-    /// <summary>Nhãn lớp YOLO hiện tại ("None", "Fire", "Smoke").</summary>
-    public string YoloClassLabel { get; init; } = "None";
+    [JsonPropertyName("aiVisionStatus")]
+    public string AiVisionStatus { get; init; } = "Không phát hiện lửa";
 
-    /// <summary>Kết quả phân loại từ Fusion Decision Matrix (0-4).</summary>
-    public int Class { get; init; }
+    [JsonPropertyName("statusLevel")]
+    public string StatusLevel { get; init; } = "T0";
 
-    /// <summary>Nhãn văn bản của Class để App hiển thị (VD: "Nguy hiểm cao").</summary>
-    public string ClassLabel { get; init; } = string.Empty;
+    [JsonPropertyName("decision")]
+    public string Decision { get; init; } = "An toàn";
 
-    public DateTime TimestampUtc { get; init; }
+    [JsonPropertyName("snapshotUrl")]
+    public string? SnapshotUrl { get; init; }
 }
 
 /// <summary>

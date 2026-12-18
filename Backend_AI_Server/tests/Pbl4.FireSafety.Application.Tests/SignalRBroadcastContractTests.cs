@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Pbl4.FireSafety.Application.Contracts.Services;
 using Pbl4.FireSafety.Application.DTOs;
 using Pbl4.FireSafety.Domain.Enums;
@@ -36,26 +37,31 @@ public class SignalRBroadcastContractTests
         var fakeHub = new FakeFireSafetyHubService();
         var dto = new TelemetryBroadcastDto
         {
-            DeviceId = "esp32-node-01",
-            Smoke = 0.15f,
-            Gas = 45f,
-            Co = 12f,
-            Temp = 28.5f,
-            Class = (int)FireRiskClass.Safe,
-            ClassLabel = "SAFE",
-            TimestampUtc = DateTime.UtcNow
+            DeviceId = "esp32-s3-001",
+            Timestamp = DateTimeOffset.Now.ToString("O"),
+            Temperature = 42.7f,
+            Humidity = 59.0f,
+            GasPpm = 118.0f,
+            AiVisionStatus = "Không phát hiện lửa",
+            StatusLevel = "T1",
+            Decision = "Nhiệt độ 42,7 °C vượt mốc 40 °C",
+            SnapshotUrl = "/api/snapshots/snap_20261218_143005_T1.jpg"
         };
 
         // Act
         await fakeHub.BroadcastTelemetryAsync(dto);
+        var json = JsonSerializer.Serialize(dto);
 
         // Assert
         Assert.Equal(1, fakeHub.TelemetryCount);
         Assert.NotNull(fakeHub.LastTelemetry);
-        Assert.Equal("esp32-node-01", fakeHub.LastTelemetry.DeviceId);
-        Assert.Equal(0, fakeHub.LastTelemetry.Class);
-        Assert.Equal("SAFE", fakeHub.LastTelemetry.ClassLabel);
-        Assert.Equal(28.5f, fakeHub.LastTelemetry.Temp);
+        Assert.Equal("esp32-s3-001", fakeHub.LastTelemetry.DeviceId);
+        Assert.Equal("T1", fakeHub.LastTelemetry.StatusLevel);
+        Assert.Equal(42.7f, fakeHub.LastTelemetry.Temperature);
+        Assert.Equal("/api/snapshots/snap_20261218_143005_T1.jpg", fakeHub.LastTelemetry.SnapshotUrl);
+        Assert.DoesNotContain("riskScore", json, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("\"statusLevel\":\"T1\"", json);
+        Assert.Contains("\"snapshotUrl\":\"/api/snapshots/snap_20261218_143005_T1.jpg\"", json);
     }
 
     [Fact]

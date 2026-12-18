@@ -36,11 +36,12 @@ public sealed class FireSafetyHubService : IFireSafetyHubService
             await _hubContext.Clients.All.SendAsync("ReceiveTelemetry", payload, ct);
 
             _logger.LogDebug(
-                "📡 [SignalR] Broadcast Telemetry → [{DeviceId}] Class={Class} ({ClassLabel}) | Temp={Temp}°C",
+                "📡 [SignalR] Broadcast Telemetry → [{DeviceId}] Level={StatusLevel} | Temp={Temp}°C | Gas={GasPpm}ppm | Snapshot={SnapshotUrl}",
                 payload.DeviceId,
-                payload.Class,
-                payload.ClassLabel,
-                payload.Temp);
+                payload.StatusLevel,
+                payload.Temperature,
+                payload.GasPpm,
+                payload.SnapshotUrl ?? "null");
         }
         catch (Exception ex)
         {

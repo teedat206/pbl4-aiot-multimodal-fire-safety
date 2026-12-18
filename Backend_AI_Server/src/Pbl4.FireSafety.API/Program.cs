@@ -1,6 +1,7 @@
 using Pbl4.FireSafety.API.Hubs;
 using Pbl4.FireSafety.API.Services;
 using Pbl4.FireSafety.Application.Contracts.Services;
+using Pbl4.FireSafety.Application.Options;
 using Pbl4.FireSafety.Infrastructure.Extensions;
 using Pbl4.FireSafety.Infrastructure.Persistence;
 using Serilog;
@@ -50,22 +51,57 @@ try
         opt.HandshakeTimeout = TimeSpan.FromSeconds(10);
     });
 
-    // ─── CORS: cho phép Mobile App (Flutter) kết nối SignalR ────────────────
+    // ─── CORS: đọc động từ Cors:AllowedOrigins cho Flutter Web / Mobile kết nối SignalR ──
+    var allowedOrigins = builder.Configuration
+        .GetSection("Cors:AllowedOrigins")
+        .Get<string[]>();
+
+    if (allowedOrigins == null || allowedOrigins.Length == 0)
+    {
+        allowedOrigins =
+        [
+            "http://localhost:3000",
+            "https://web-alpha-gilt-51.vercel.app"
+        ];
+    }
+
     builder.Services.AddCors(opt =>
     {
         opt.AddPolicy("Pbl4CorsPolicy", policy =>
         {
             policy
+                .WithOrigins(allowedOrigins)
                 .AllowAnyHeader()
                 .AllowAnyMethod()
-                .AllowCredentials()
-                // Cho phép máy ảo Android (10.0.2.2) và thiết bị thật LAN
-                .WithOrigins(
-                    "http://10.0.2.2:5000",
-                    "http://localhost:5000",
-                    "http://localhost:3000");
+                .AllowCredentials();
         });
     });
+
+    // ─── AI Server HTTP Clients (Kiến trúc 2 máy: giao tiếp 100% qua HTTP) ──
+    builder.Services.Configure<AiServerOptions>(
+        builder.Configuration.GetSection(AiServerOptions.SectionName));
+
+    var aiServerBaseUrl = builder.Configuration
+        .GetSection(AiServerOptions.SectionName)["BaseUrl"];
+    if (string.IsNullOrWhiteSpace(aiServerBaseUrl))
+    {
+        aiServerBaseUrl = "http://localhost:8000";
+    }
+    var aiServerBaseUri = new Uri(aiServerBaseUrl.TrimEnd('/') + "/");
+
+    builder.Services.AddHttpClient(AiSnapshotHttpClient.SnapshotProxyClientName, client =>
+    {
+        client.BaseAddress = aiServerBaseUri;
+        client.Timeout = TimeSpan.FromSeconds(5);
+    });
+
+    builder.Services.AddHttpClient(AiSnapshotHttpClient.SnapshotTriggerClientName, client =>
+    {
+        client.BaseAddress = aiServerBaseUri;
+        client.Timeout = TimeSpan.FromMilliseconds(2500);
+    });
+
+    builder.Services.AddSingleton<IAiSnapshotClient, AiSnapshotHttpClient>();
 
     // ─── Infrastructure Services (Options, EF, MQTT, AI, FCM) ───────────────
     builder.Services.AddInfrastructureServices(builder.Configuration);

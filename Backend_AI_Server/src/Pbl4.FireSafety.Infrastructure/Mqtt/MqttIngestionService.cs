@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
@@ -36,12 +37,17 @@ public class MqttIngestionService : BackgroundService
     private readonly IYoloService _yoloService;
     private readonly IFusionDecisionService _fusionService;
     private readonly IFireSafetyHubService? _hubService;
+    private readonly IAiSnapshotClient? _snapshotClient;
     private readonly ConcurrentDictionary<string, (VisionPayloadDto Payload, DateTime ReceivedUtc)> _latestVisionByDevice = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, (TelemetryPayloadDto Payload, DateTime ReceivedUtc)> _latestTelemetryByDevice = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, (int Level, DateTime LoggedUtc)> _lastRfStatusByDevice = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, (int LastLevel, DateTime LastCaptureUtc)> _lastSnapshotStateByDevice = new(StringComparer.OrdinalIgnoreCase);
     private static readonly TimeSpan VisionFreshnessWindow = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan TelemetryFreshnessWindow = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan RfStatusPeriodicLogInterval = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan SnapshotCooldownWindow = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan SnapshotInlineWaitBudget = TimeSpan.FromMilliseconds(700);
+    private static readonly CultureInfo ViCulture = new("vi-VN");
     private IMqttClient? _mqttClient;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -60,7 +66,8 @@ public class MqttIngestionService : BackgroundService
         IYoloService yoloService,
         IFusionDecisionService fusionService,
         IFireSafetyHubService? hubService = null,
-        IOptions<AiModelOptions>? aiModelOptions = null)
+        IOptions<AiModelOptions>? aiModelOptions = null,
+        IAiSnapshotClient? snapshotClient = null)
     {
         _logger = logger;
         _mqttOptions = mqttOptions.Value;
@@ -72,6 +79,7 @@ public class MqttIngestionService : BackgroundService
         _yoloService = yoloService;
         _fusionService = fusionService;
         _hubService = hubService;
+        _snapshotClient = snapshotClient;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -791,26 +799,61 @@ public class MqttIngestionService : BackgroundService
             _logger.LogWarning(dbEx, "Lỗi khi lưu Telemetry/Alert xuống Database cho [{DeviceId}]. Dữ liệu vẫn được giữ trên RAM.", payload.DeviceId);
         }
 
-        // 5. Broadcast Telemetry & Alert qua SignalR Hub xuống Mobile App (BE-07)
+        // 5. Chốt mức trạng thái T0-T4, gọi chụp Snapshot (chống spam + không chặn nhịp 1s) & Broadcast SignalR
+        var visionDetected = freshVision?.Detected ?? false;
+        var visionConf = freshVision?.YoloConf ?? 0f;
+        var visionBboxArea = freshVision?.BboxArea ?? 0f;
+
+        var evalResult = _fusionService.EvaluateFinalLevel(
+            sensorAiResult.PredictedLevel,
+            fusionResult.FinalClass,
+            effectiveYoloClass,
+            visionDetected,
+            visionConf,
+            payload.Temp,
+            payload.MqGasPpm,
+            _aiModelOptions);
+
+        var statusLevel = $"T{evalResult.Level}";
+        var aiVisionStatus = BuildAiVisionStatusText(visionDetected, effectiveYoloClass);
+        var decisionText = BuildDecisionText(
+            evalResult.Level,
+            evalResult.IsAntiFalseAlarmTriggered,
+            payload.Temp,
+            payload.MqGasPpm,
+            aiVisionStatus);
+
         if (_hubService != null)
         {
-            var telemetryBroadcast = new TelemetryBroadcastDto
+            var baseBroadcast = new TelemetryBroadcastDto
             {
                 DeviceId = payload.DeviceId,
-                Smoke = payload.Smoke,
-                Gas = payload.Gas,
-                Co = payload.Co,
-                Temp = payload.Temp,
+                Timestamp = DateTimeOffset.Now.ToString("O"),
+                Temperature = payload.Temp,
                 Humidity = payload.Humidity,
-                Aqi = payload.Aqi,
-                YoloClass = effectiveYoloClass,
-                YoloClassLabel = yoloClassLabel,
-                Class = (int)finalRiskClass,
-                ClassLabel = fusionResult.ClassLabel,
-                TimestampUtc = utcNow
+                GasPpm = payload.MqGasPpm,
+                AiVisionStatus = aiVisionStatus,
+                StatusLevel = statusLevel,
+                Decision = decisionText,
+                SnapshotUrl = null
             };
 
+            var (snapshotUrl, pendingCaptureTask) = await ResolveSnapshotNonBlockingAsync(
+                payload.DeviceId,
+                evalResult.Level,
+                statusLevel,
+                visionDetected,
+                effectiveYoloClass,
+                utcNow);
+
+            var telemetryBroadcast = baseBroadcast with { SnapshotUrl = snapshotUrl };
             await _hubService.BroadcastTelemetryAsync(telemetryBroadcast);
+
+            // Nếu AI Server phản hồi chậm (>700ms nhưng <2.5s), tiếp tục chờ nền để không làm chậm nhịp MQTT 1s/lần
+            if (pendingCaptureTask != null)
+            {
+                _ = CompletePendingSnapshotAndBroadcastAsync(pendingCaptureTask, baseBroadcast);
+            }
 
             if (fusionResult.IsAlertTriggered)
             {
@@ -843,12 +886,130 @@ public class MqttIngestionService : BackgroundService
             sensorAiResult,
             fusionResult,
             effectiveYoloClass,
-            freshVision?.Detected ?? false,
-            freshVision?.YoloConf ?? 0f,
-            freshVision?.BboxArea ?? 0f,
+            visionDetected,
+            visionConf,
+            visionBboxArea,
             payload.Temp,
             payload.Humidity,
-            payload.MqGasPpm);
+            payload.MqGasPpm,
+            evalResult);
+    }
+
+    private async Task<(string? SnapshotUrl, Task<string?>? PendingTask)> ResolveSnapshotNonBlockingAsync(
+        string deviceId,
+        int level,
+        string statusLevel,
+        bool visionDetected,
+        int yoloClass,
+        DateTime utcNow)
+    {
+        // T0: KHÔNG gọi chụp ảnh, reset mốc level để lần chuyển sang T1-T4 tiếp theo chụp ngay
+        if (level <= 0)
+        {
+            if (_lastSnapshotStateByDevice.TryGetValue(deviceId, out var prevState) && prevState.LastLevel != 0)
+            {
+                _lastSnapshotStateByDevice[deviceId] = (0, prevState.LastCaptureUtc);
+            }
+            return (null, null);
+        }
+
+        if (_snapshotClient == null)
+        {
+            return (null, null);
+        }
+
+        // Chống spam: chỉ gọi chụp khi trạng thái vừa đổi mức HOẶC đã quá 10 giây kể từ lần chụp trước
+        var shouldCapture = !_lastSnapshotStateByDevice.TryGetValue(deviceId, out var prev) ||
+                            prev.LastLevel != level ||
+                            (utcNow - prev.LastCaptureUtc) >= SnapshotCooldownWindow;
+
+        if (!shouldCapture)
+        {
+            return (null, null);
+        }
+
+        _lastSnapshotStateByDevice[deviceId] = (level, utcNow);
+
+        var useAnnotated = visionDetected &&
+                           (yoloClass == (int)YoloVisionClass.Fire || yoloClass == (int)YoloVisionClass.Smoke);
+
+        var captureTask = _snapshotClient.CaptureSnapshotAsync(statusLevel, useAnnotated);
+        var completed = await Task.WhenAny(captureTask, Task.Delay(SnapshotInlineWaitBudget));
+
+        if (completed == captureTask)
+        {
+            var fileName = await captureTask;
+            return (string.IsNullOrWhiteSpace(fileName) ? null : $"/api/snapshots/{fileName}", null);
+        }
+
+        return (null, captureTask);
+    }
+
+    private async Task CompletePendingSnapshotAndBroadcastAsync(
+        Task<string?> pendingCaptureTask,
+        TelemetryBroadcastDto baseBroadcast)
+    {
+        try
+        {
+            var fileName = await pendingCaptureTask;
+            if (!string.IsNullOrWhiteSpace(fileName) && _hubService != null)
+            {
+                var updatedBroadcast = baseBroadcast with
+                {
+                    Timestamp = DateTimeOffset.Now.ToString("O"),
+                    SnapshotUrl = $"/api/snapshots/{fileName}"
+                };
+                await _hubService.BroadcastTelemetryAsync(updatedBroadcast);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "⚠️ [AI-SNAPSHOT] Lỗi khi hoàn tất broadcast snapshot nền cho [{DeviceId}].", baseBroadcast.DeviceId);
+        }
+    }
+
+    private static string BuildAiVisionStatusText(bool visionDetected, int yoloClass)
+    {
+        if (!visionDetected)
+        {
+            return "Không phát hiện lửa";
+        }
+
+        return yoloClass switch
+        {
+            (int)YoloVisionClass.Fire => "Phát hiện lửa",
+            (int)YoloVisionClass.Smoke => "Phát hiện khói",
+            _ => "Không phát hiện lửa"
+        };
+    }
+
+    private string BuildDecisionText(
+        int level,
+        bool isAntiFalseAlarm,
+        float tempC,
+        float gasPpm,
+        string aiVisionStatus)
+    {
+        var highTempThreshold = _aiModelOptions.HighTempThresholdCelsius > 0
+            ? _aiModelOptions.HighTempThresholdCelsius
+            : 40f;
+        var gasLeakThreshold = _aiModelOptions.GasLeakThresholdPpm > 0
+            ? _aiModelOptions.GasLeakThresholdPpm
+            : 1500f;
+
+        if (isAntiFalseAlarm)
+        {
+            return "An toàn (chặn báo cháy giả: cảm biến vật lý bình thường)";
+        }
+
+        return level switch
+        {
+            1 => string.Format(ViCulture, "Nhiệt độ {0:0.0} °C vượt mốc {1:0} °C", tempC, highTempThreshold),
+            2 => string.Format(ViCulture, "Rò rỉ khí gas {0:0.0} ppm vượt mốc {1:0} ppm", gasPpm, gasLeakThreshold),
+            3 => string.Format(ViCulture, "Nguy hiểm: {0} (T={1:0.0} °C, Gas={2:0.0} ppm)", aiVisionStatus, tempC, gasPpm),
+            4 => string.Format(ViCulture, "Cảnh báo cháy khẩn cấp: {0} (T={1:0.0} °C, Gas={2:0.0} ppm)", aiVisionStatus, tempC, gasPpm),
+            _ => "An toàn"
+        };
     }
 
     private async Task PublishRfStatusAsync(
@@ -861,7 +1022,8 @@ public class MqttIngestionService : BackgroundService
         float bboxArea,
         float tempC,
         float humidityPct,
-        float mqGasPpm)
+        float mqGasPpm,
+        RfAlertLevelResult? preEvaluatedResult = null)
     {
         if (_mqttClient == null || !_mqttClient.IsConnected)
         {
@@ -873,7 +1035,7 @@ public class MqttIngestionService : BackgroundService
             ? "pbl4/rf-status"
             : _mqttOptions.RfStatusTopic;
 
-        var evalResult = _fusionService.EvaluateFinalLevel(
+        var evalResult = preEvaluatedResult ?? _fusionService.EvaluateFinalLevel(
             sensorAiResult.PredictedLevel,
             fusionResult.FinalClass,
             yoloClass,
