@@ -86,6 +86,8 @@ class AppConstants {
   static String get latestTelemetryUrl => '$apiBaseUrl/api/telemetry/latest';
   static String recentTelemetryUrl([int count = 30]) =>
       '$apiBaseUrl/api/telemetry/recent?count=$count';
+  static String get telemetryThresholdsUrl =>
+      '$apiBaseUrl/api/telemetry/thresholds';
 
   /// Chuyển đổi đường dẫn ảnh snapshot tương đối từ Backend (vd `/api/snapshots/snap_...jpg`)
   /// thành URL tuyệt đối theo `apiBaseUrl` đang cấu hình (localhost / LAN / Tunnel).
@@ -130,12 +132,17 @@ class AppConstants {
   static const List<int> reconnectDelays = [3000, 5000, 10000];
 
   // ============================================================
-  // Ngưỡng cảnh báo cảm biến & AI
+  // Ngưỡng cảnh báo cảm biến & AI (khớp hợp đồng Backend commit 4328237)
   // ============================================================
-  static const double tempWarningThreshold = 45.0;
+  static const double tempWarningThreshold = 40.0;
+  static const double tempReleaseThreshold = 38.0;
   static const double tempAlarmThreshold = 60.0;
-  static const double gasWarningThreshold = 300.0;
-  static const double gasAlarmThreshold = 400.0;
+
+  /// Ngưỡng hiển thị mặc định trên thẻ & đường nét đứt modal Khí Gas/Khói (ppm).
+  /// Ưu tiên đồng bộ động từ `ReceiveTelemetry` hoặc `GET /api/telemetry/thresholds`.
+  static const double gasDisplayThreshold = 1500.0;
+  static const double gasWarningThreshold = 1500.0;
+  static const double gasAlarmThreshold = 1500.0;
   static const double smokeWarningThreshold = 80.0;
   static const double smokeAlarmThreshold = 100.0;
   static const double coWarningThreshold = 35.0;

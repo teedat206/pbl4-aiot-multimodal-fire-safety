@@ -69,6 +69,8 @@ class DashboardModals {
     required Color thresholdColor,
     required double thresholdValue,
     required String thresholdLegend,
+    double Function()? thresholdValueGetter,
+    String Function(double)? thresholdLegendBuilder,
     required double minY,
     required double maxY,
     required double yInterval,
@@ -84,6 +86,11 @@ class DashboardModals {
       builder: (ctx) => Obx(() {
         final bool hasData = controller.hasData;
         final double currentVal = valueGetter();
+        final double activeThreshold =
+            thresholdValueGetter != null ? thresholdValueGetter() : thresholdValue;
+        final String activeThresholdLegend = thresholdLegendBuilder != null
+            ? thresholdLegendBuilder(activeThreshold)
+            : thresholdLegend;
         final String valueText = hasData ? valueFormatter(currentVal) : '--';
         final String statusPillText =
             hasData ? statusPillTextBuilder(currentVal) : 'Đang chờ dữ liệu';
@@ -102,11 +109,13 @@ class DashboardModals {
         final double maxX = indexedSpots.length > 1
             ? (indexedSpots.length - 1).toDouble()
             : 1.0;
+        final double baseMaxY =
+            activeThreshold * 1.15 > maxY ? (activeThreshold * 1.2) : maxY;
         final double effectiveMaxY = indexedSpots.isEmpty
-            ? maxY
+            ? baseMaxY
             : indexedSpots
                 .map((s) => s.y)
-                .fold<double>(maxY, (prev, el) => el > prev ? (el * 1.15) : prev);
+                .fold<double>(baseMaxY, (prev, el) => el > prev ? (el * 1.15) : prev);
 
         final double minVal = spots.isEmpty
             ? 0
@@ -400,7 +409,7 @@ class DashboardModals {
                     extraLinesData: ExtraLinesData(
                       horizontalLines: [
                         HorizontalLine(
-                          y: thresholdValue,
+                          y: activeThreshold,
                           color: thresholdColor,
                           strokeWidth: 1.4,
                           dashArray: [6, 4],
@@ -416,7 +425,7 @@ class DashboardModals {
                               backgroundColor: Colors.white,
                               fontFeatures: AppTextStyles.tabular,
                             ),
-                            labelResolver: (_) => ' $thresholdLegend ',
+                            labelResolver: (_) => ' $activeThresholdLegend ',
                           ),
                         ),
                       ],
@@ -506,7 +515,7 @@ class DashboardModals {
                 children: [
                   _legendLine(lineColor, 'Giá trị đo', dashed: false),
                   const SizedBox(width: 18),
-                  _legendLine(thresholdColor, thresholdLegend, dashed: true),
+                  _legendLine(thresholdColor, activeThresholdLegend, dashed: true),
                 ],
               ),
               const SizedBox(height: 14),

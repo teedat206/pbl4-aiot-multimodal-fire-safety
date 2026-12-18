@@ -313,14 +313,19 @@ class DashboardView extends GetView<DashboardController> {
           valueGetter: () => controller.temperature.value,
           valueFormatter: (v) => DashboardController.formatDecimalVi(v),
           unitText: '°C',
-          statusPillTextBuilder: (v) =>
-              v >= 40.0 ? 'Vượt mốc 40 °C' : 'Trong dải ổn định',
-          statusPillColorBuilder: (v) =>
-              v >= 40.0 ? AppColors.tempColor : AppColors.onlineText,
+          statusPillTextBuilder: (v) {
+            final t = controller.tempThresholdC.value;
+            return v >= t ? 'Vượt mốc ${t.toInt()} °C' : 'Trong dải ổn định';
+          },
+          statusPillColorBuilder: (v) => v >= controller.tempThresholdC.value
+              ? AppColors.tempColor
+              : AppColors.onlineText,
           lineColor: AppColors.tempColor,
           thresholdColor: const Color(0xFFD97706),
-          thresholdValue: 40.0,
-          thresholdLegend: 'Mốc 40 °C',
+          thresholdValue: AppConstants.tempWarningThreshold,
+          thresholdLegend: 'Mốc ${AppConstants.tempWarningThreshold.toInt()} °C',
+          thresholdValueGetter: () => controller.tempThresholdC.value,
+          thresholdLegendBuilder: (t) => 'Mốc ${t.toInt()} °C',
           minY: 20,
           maxY: 60,
           yInterval: 10,
@@ -361,17 +366,24 @@ class DashboardView extends GetView<DashboardController> {
           valueGetter: () => controller.gasLevel.value,
           valueFormatter: (v) => v.toStringAsFixed(0),
           unitText: 'ppm',
-          statusPillTextBuilder: (v) =>
-              v >= 200.0 ? 'Vượt mốc 200 ppm' : 'Dưới mốc 200 ppm',
-          statusPillColorBuilder: (v) =>
-              v >= 200.0 ? const Color(0xFFDC2626) : AppColors.gasColor,
+          statusPillTextBuilder: (v) {
+            final t = controller.gasThresholdPpm.value;
+            return v >= t
+                ? 'Vượt mốc ${t.toInt()} ppm'
+                : 'Dưới mốc ${t.toInt()} ppm';
+          },
+          statusPillColorBuilder: (v) => v >= controller.gasThresholdPpm.value
+              ? const Color(0xFFDC2626)
+              : AppColors.gasColor,
           lineColor: AppColors.gasColor,
           thresholdColor: const Color(0xFFD97706),
-          thresholdValue: 200.0,
-          thresholdLegend: 'Mốc 200 ppm',
+          thresholdValue: AppConstants.gasDisplayThreshold,
+          thresholdLegend: 'Mốc ${AppConstants.gasDisplayThreshold.toInt()} ppm',
+          thresholdValueGetter: () => controller.gasThresholdPpm.value,
+          thresholdLegendBuilder: (t) => 'Mốc ${t.toInt()} ppm',
           minY: 0,
-          maxY: 250,
-          yInterval: 50,
+          maxY: 2000,
+          yInterval: 500,
           spotsGetter: () => controller.gasChartData.toList(),
         );
       },

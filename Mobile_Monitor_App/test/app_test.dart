@@ -217,6 +217,65 @@ void main() {
         'https://new-tunnel.trycloudflare.com',
       );
     });
+
+    test('syncs gasThresholdPpm/tempThresholdC and caps/dedups/sorts 50 snapshots', () {
+      final controller = DashboardController();
+      controller.onInit();
+
+      expect(controller.gasThresholdPpm.value, 1500.0);
+      expect(controller.tempThresholdC.value, 40.0);
+
+      final baseTime = DateTime(2026, 12, 18, 17, 0, 0);
+      // Push 55 distinct snapshots + 1 duplicate URL -> capped at 50, newest first
+      for (int i = 0; i < 55; i++) {
+        controller.applyTelemetry(
+          TelemetryModel.fromJson({
+            'deviceId': 'esp32-s3-001',
+            'timestamp': baseTime.add(Duration(seconds: i)).toIso8601String(),
+            'temperature': 41.0,
+            'humidity': 55.0,
+            'gasPpm': 320.0,
+            'statusLevel': 'T1',
+            'decision': 'Cảnh báo nhiệt #$i',
+            'gasThresholdPpm': 1600,
+            'tempThresholdC': 42,
+            'snapshotUrl': '/api/snapshots/snap_$i.jpg',
+          }),
+        );
+      }
+
+      // Duplicate snapshot URL with newer timestamp should replace rather than duplicate
+      controller.applyTelemetry(
+        TelemetryModel.fromJson({
+          'deviceId': 'esp32-s3-001',
+          'timestamp': baseTime.add(const Duration(seconds: 99)).toIso8601String(),
+          'temperature': 41.5,
+          'humidity': 55.0,
+          'gasPpm': 325.0,
+          'statusLevel': 'T1',
+          'decision': 'Cập nhật lại snap_54',
+          'snapshotUrl': '/api/snapshots/snap_54.jpg',
+        }),
+      );
+
+      expect(controller.gasThresholdPpm.value, 1600.0);
+      expect(controller.tempThresholdC.value, 42.0);
+      expect(controller.snapshotHistory.length, 50);
+      expect(controller.eventLogs.length, 50);
+      // Newest first
+      expect(
+        controller.snapshotHistory.first.timestamp
+            .isAfter(controller.snapshotHistory[1].timestamp),
+        true,
+      );
+      // No duplicate snap_54.jpg
+      final dupCount = controller.snapshotHistory
+          .where((s) => (s.snapshotUrl ?? '').endsWith('snap_54.jpg'))
+          .length;
+      expect(dupCount, 1);
+
+      controller.onClose();
+    });
   });
 
   group('HistoryController Filters', () {

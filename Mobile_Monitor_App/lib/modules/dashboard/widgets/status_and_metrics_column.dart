@@ -383,7 +383,8 @@ class StatusAndMetricsColumn extends StatelessWidget {
           child: Obx(() {
             final hasData = controller.hasData;
             final v = controller.temperature.value;
-            final over = v >= 40.0;
+            final threshold = controller.tempThresholdC.value;
+            final over = v >= threshold;
             return _MetricSparkCard(
               icon: Icons.thermostat_outlined,
               iconColor: AppColors.tempColor,
@@ -394,7 +395,9 @@ class StatusAndMetricsColumn extends StatelessWidget {
               unitText: '°C',
               subLabel: !hasData
                   ? 'Đang chờ dữ liệu...'
-                  : (over ? 'Vượt mốc 40 °C' : 'Trong dải ổn định'),
+                  : (over
+                      ? 'Vượt mốc ${threshold.toInt()} °C'
+                      : 'Trong dải ổn định'),
               subLabelColor: !hasData
                   ? AppColors.textMuted
                   : (over ? AppColors.tempColor : AppColors.onlineText),
@@ -440,7 +443,8 @@ class StatusAndMetricsColumn extends StatelessWidget {
           child: Obx(() {
             final hasData = controller.hasData;
             final v = controller.gasLevel.value;
-            final high = v >= 200.0;
+            final threshold = controller.gasThresholdPpm.value;
+            final high = v >= threshold;
             return _MetricSparkCard(
               icon: Icons.air_outlined,
               iconColor: AppColors.gasColor,
@@ -451,7 +455,9 @@ class StatusAndMetricsColumn extends StatelessWidget {
               unitText: 'ppm',
               subLabel: !hasData
                   ? 'Đang chờ dữ liệu...'
-                  : (high ? 'Vượt mốc 200 ppm' : 'Dưới mốc 200 ppm'),
+                  : (high
+                      ? 'Vượt mốc ${threshold.toInt()} ppm'
+                      : 'Dưới mốc ${threshold.toInt()} ppm'),
               subLabelColor: !hasData
                   ? AppColors.textMuted
                   : (high ? const Color(0xFFDC2626) : AppColors.gasColor),

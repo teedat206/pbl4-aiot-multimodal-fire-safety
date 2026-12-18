@@ -26,7 +26,6 @@ class SignalRService extends GetxService {
   bool _isConnecting = false;
   int _reconnectAttempt = 0;
   Timer? _reconnectTimer;
-  DateTime? _lastAlertLogTime;
 
   /// Khởi tạo và bắt đầu kết nối SignalR Hub (chống gọi trùng lặp)
   Future<void> startConnection() async {
@@ -106,6 +105,39 @@ class SignalRService extends GetxService {
     return const [];
   }
 
+  /// Lấy cấu hình ngưỡng chuẩn từ Backend (`GET /api/telemetry/thresholds`)
+  Future<Map<String, double>?> fetchThresholds() async {
+    try {
+      final resp = await _httpClient.get(AppConstants.telemetryThresholdsUrl);
+      if (resp.isOk && resp.body is Map) {
+        final map = Map<String, dynamic>.from(resp.body as Map);
+        double? pick(List<String> keys) {
+          for (final k in keys) {
+            final v = map[k];
+            if (v is num && v.isFinite) return v.toDouble();
+            if (v is String) {
+              final parsed = double.tryParse(v);
+              if (parsed != null && parsed.isFinite) return parsed;
+            }
+          }
+          return null;
+        }
+
+        final result = <String, double>{};
+        final gas = pick(['gasThresholdPpm', 'GasThresholdPpm']);
+        final temp = pick(['tempThresholdC', 'TempThresholdC']);
+        final release = pick(['tempReleaseC', 'TempReleaseC']);
+        if (gas != null && gas > 0) result['gasThresholdPpm'] = gas;
+        if (temp != null && temp > 0) result['tempThresholdC'] = temp;
+        if (release != null && release > 0) result['tempReleaseC'] = release;
+        return result.isEmpty ? null : result;
+      }
+    } catch (e) {
+      debugPrint('[REST] Bỏ qua /api/telemetry/thresholds: $e');
+    }
+    return null;
+  }
+
   /// Kết nối lại khi người dùng thay đổi URL/IP Server trong Web/App
   Future<void> reconnectWithNewUrl() async {
     await stopConnection();
@@ -167,6 +199,7 @@ class SignalRService extends GetxService {
               : 'WARNING',
           value: 'Class $triggerClass (${(sensorConf * 100).toStringAsFixed(0)}%)',
           message: msg,
+          level: triggerClass.clamp(0, 4),
         ),
       );
 
@@ -179,6 +212,8 @@ class SignalRService extends GetxService {
   }
 
   /// Kiểm tra điều kiện cháy / quá nhiệt / rò rỉ khí gas / CO từ TelemetryModel
+  /// để kích hoạt còi cảnh báo. Không tự sinh AlertLog nội bộ trùng với `applyTelemetry`
+  /// (tránh race condition ghi 2 dòng T0/T2 cùng 1 timestamp trên Nhật ký cảnh báo).
   void _checkAndTriggerAlarm(TelemetryModel telemetry) {
     final bool isFireDetected = telemetry.aiClass >= AppConstants.aiAlarmMinClass;
     final bool isOverHeat = telemetry.temp > AppConstants.tempAlarmThreshold;
@@ -188,61 +223,7 @@ class SignalRService extends GetxService {
     if (isFireDetected || isOverHeat || isGasLeak || isCoHazard) {
       debugPrint('🚨 [SignalR] CẢNH BÁO NGUY HIỂM! Kích hoạt còi báo động khẩn cấp!');
       FcmService.triggerAlarm();
-      _recordAlert(telemetry, isFireDetected, isOverHeat, isGasLeak, isCoHazard);
     }
-  }
-
-  void _recordAlert(
-    TelemetryModel telemetry,
-    bool isFireDetected,
-    bool isOverHeat,
-    bool isGasLeak,
-    bool isCoHazard,
-  ) {
-    final now = DateTime.now();
-    if (_lastAlertLogTime != null &&
-        now.difference(_lastAlertLogTime!).inSeconds < 10) {
-      return;
-    }
-    _lastAlertLogTime = now;
-
-    String alertType = 'Hệ thống';
-    String value = '';
-    String message = 'Phát hiện chỉ số vượt ngưỡng an toàn';
-
-    if (isFireDetected) {
-      alertType = 'Cảnh báo AI';
-      value = 'Class ${telemetry.aiClass}';
-      message = telemetry.classLabel.isNotEmpty
-          ? '${telemetry.classLabel} (YOLO: ${telemetry.yoloClassLabel})'
-          : 'AI phát hiện nguy cơ cháy cấp độ ${telemetry.aiClass}';
-    } else if (isOverHeat) {
-      alertType = 'Nhiệt độ';
-      value = '${telemetry.temp.toStringAsFixed(1)} °C';
-      message =
-          'Nhiệt độ vượt ngưỡng ${AppConstants.tempAlarmThreshold.toInt()} °C';
-    } else if (isGasLeak) {
-      alertType = 'Khí Gas';
-      value = '${telemetry.gas.toStringAsFixed(0)} ppm';
-      message =
-          'Nồng độ khí Gas vượt ngưỡng ${AppConstants.gasAlarmThreshold.toInt()} ppm';
-    } else if (isCoHazard) {
-      alertType = 'Khí CO';
-      value = '${telemetry.co.toStringAsFixed(1)} ppm';
-      message =
-          'Nồng độ khí CO vượt ngưỡng ${AppConstants.coAlarmThreshold.toInt()} ppm';
-    }
-
-    _insertAlertLog(
-      AlertLogModel(
-        id: now.millisecondsSinceEpoch.toString(),
-        timestamp: now,
-        alertType: alertType,
-        severity: 'DANGER',
-        value: value,
-        message: message,
-      ),
-    );
   }
 
   void _insertAlertLog(AlertLogModel log) {

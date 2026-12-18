@@ -7,6 +7,7 @@ class AlertLogModel {
   final String severity;  // DANGER, WARNING, NORMAL
   final String value;     // ví dụ: "75 °C", "450 ppm", "Lửa thực tế"
   final String message;
+  final int? level;       // Mức T0–T4 gốc từ Backend (nếu có)
 
   AlertLogModel({
     required this.id,
@@ -15,9 +16,11 @@ class AlertLogModel {
     required this.severity,
     required this.value,
     required this.message,
+    this.level,
   });
 
   factory AlertLogModel.fromJson(Map<String, dynamic> json) {
+    final rawLevel = json['triggerClass'] ?? json['level'] ?? json['statusLevel'];
     return AlertLogModel(
       id: (json['id'] ?? '').toString(),
       timestamp: TelemetryModel.parseTimestampFromMap(json) ?? DateTime.now(),
@@ -25,6 +28,7 @@ class AlertLogModel {
       severity: (json['severity'] ?? 'NORMAL').toString(),
       value: (json['value'] ?? '').toString(),
       message: (json['message'] ?? '').toString(),
+      level: rawLevel != null ? TelemetryModel.parseStatusLevel(rawLevel) : null,
     );
   }
 }

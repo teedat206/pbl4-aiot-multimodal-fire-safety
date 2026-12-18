@@ -98,6 +98,10 @@ class DashboardController extends GetxController {
   final yoloConf = 0.0.obs;
   final bboxArea = 0.0.obs;
 
+  // ─── Ngưỡng hiển thị đồng bộ động từ Backend (.NET) ─────────────
+  final gasThresholdPpm = AppConstants.gasDisplayThreshold.obs;
+  final tempThresholdC = AppConstants.tempWarningThreshold.obs;
+
   // ─── Nguồn thời gian cập nhật thống nhất (UTC+7 / Local) ─────────
   final lastUpdatedAt = _truncateToSecond(DateTime.now()).obs;
 
@@ -127,7 +131,8 @@ class DashboardController extends GetxController {
   final telemetrySnapshotUrl = RxnString();
   final serverHost = AppConstants.apiBaseUrl.obs;
 
-  // ─── Events & Snapshot history ───────────────────────────────────
+  // ─── Events & Snapshot history (đồng bộ giới hạn 50 mục) ─────────
+  static const int maxEventHistory = 50;
   final eventLogs = <DashboardEventItem>[].obs;
   final snapshotHistory = <SnapshotItem>[].obs;
 
@@ -228,6 +233,7 @@ class DashboardController extends GetxController {
     if (Get.isRegistered<SignalRService>()) {
       _signalRService = Get.find<SignalRService>();
       _subscribeToTelemetry();
+      _fetchThresholdsFromBackend();
       _prefetchInitialTelemetry();
     }
 
@@ -276,11 +282,12 @@ class DashboardController extends GetxController {
       applyTelemetry(telemetry);
     });
 
-    // Tắt mock timer ngay khi SignalR chuyển sang trạng thái kết nối sống
+    // Tắt mock timer & đồng bộ ngưỡng từ Backend ngay khi SignalR kết nối sống
     _connectionWorker?.dispose();
     _connectionWorker = ever<bool>(_signalRService!.isConnected, (connected) {
       if (connected) {
         _stopMockDataTimer();
+        _fetchThresholdsFromBackend();
       }
     });
 
@@ -289,18 +296,19 @@ class DashboardController extends GetxController {
         ever<List<AlertLogModel>>(_signalRService!.recentAlerts, (alerts) {
       if (alerts.isEmpty) return;
       final latest = alerts.first;
+      final eventLevel = latest.level ?? currentAiClass.value;
       _prependEvent(
         DashboardEventItem(
           id: 'alert_${latest.id}',
           timestamp: latest.timestamp,
           title: latest.message,
           source: latest.alertType,
-          level: currentAiClass.value,
-          hasSnapshot: currentAiClass.value > 0 &&
+          level: eventLevel,
+          hasSnapshot: eventLevel > 0 &&
               (snapshotBytes.value != null ||
                   (telemetrySnapshotUrl.value?.isNotEmpty ?? false)),
-          snapshotUrl: telemetrySnapshotUrl.value,
-          snapshotBytes: snapshotBytes.value,
+          snapshotUrl: eventLevel > 0 ? telemetrySnapshotUrl.value : null,
+          snapshotBytes: eventLevel > 0 ? snapshotBytes.value : null,
         ),
       );
     });
@@ -366,6 +374,20 @@ class DashboardController extends GetxController {
     _timeCounter = 0;
   }
 
+  Future<void> _fetchThresholdsFromBackend() async {
+    if (_signalRService == null) return;
+    final thresholds = await _signalRService!.fetchThresholds();
+    if (thresholds == null) return;
+    final gas = thresholds['gasThresholdPpm'];
+    final temp = thresholds['tempThresholdC'];
+    if (gas != null && gas > 0) {
+      gasThresholdPpm.value = gas;
+    }
+    if (temp != null && temp > 0) {
+      tempThresholdC.value = temp;
+    }
+  }
+
   Future<void> _prefetchInitialTelemetry() async {
     if (_signalRService == null) return;
     final records = await _signalRService!.fetchRecentTelemetry(count: 30);
@@ -403,6 +425,12 @@ class DashboardController extends GetxController {
     }
     if (telemetry.decision.isNotEmpty) {
       latestDecision.value = telemetry.decision;
+    }
+    if (telemetry.gasThresholdPpm != null && telemetry.gasThresholdPpm! > 0) {
+      gasThresholdPpm.value = telemetry.gasThresholdPpm!;
+    }
+    if (telemetry.tempThresholdC != null && telemetry.tempThresholdC! > 0) {
+      tempThresholdC.value = telemetry.tempThresholdC!;
     }
     yoloClass.value = telemetry.yoloClass;
     yoloClassLabel.value = telemetry.aiVisionStatus.isNotEmpty
@@ -499,26 +527,42 @@ class DashboardController extends GetxController {
     if (t.yoloClass == 2) {
       return 'AI Vision phát hiện khói (${(t.yoloConf * 100).toStringAsFixed(0)}%)';
     }
-    if (t.temp >= 40.0) {
+    if (t.temp >= tempThresholdC.value) {
       return 'Nhiệt độ hiện tại ${formatDecimalVi(t.temp)} °C';
     }
-    if (t.gas >= 200.0) {
+    if (t.gas >= gasThresholdPpm.value) {
       return 'Khí Gas/Khói tăng ${t.gas.toStringAsFixed(0)} ppm';
     }
     return 'Tín hiệu môi trường ổn định';
   }
 
   void _prependEvent(DashboardEventItem item) {
+    // Gộp trùng theo snapshotUrl (nếu cùng ảnh mới cập nhật) hoặc trùng id
+    final itemUrl = item.snapshotUrl?.trim();
+    eventLogs.removeWhere((existing) =>
+        existing.id == item.id ||
+        (itemUrl != null &&
+            itemUrl.isNotEmpty &&
+            existing.snapshotUrl == itemUrl));
     eventLogs.insert(0, item);
-    if (eventLogs.length > 50) {
-      eventLogs.removeLast();
+    eventLogs.sort((a, b) => b.timestamp.compareTo(a.timestamp));
+    if (eventLogs.length > maxEventHistory) {
+      eventLogs.removeRange(maxEventHistory, eventLogs.length);
     }
   }
 
   void _prependSnapshot(SnapshotItem item) {
+    // Gộp trùng khi cập nhật cùng snapshotUrl hoặc trùng id, giữ bản mới nhất lên trên
+    final itemUrl = item.snapshotUrl?.trim();
+    snapshotHistory.removeWhere((existing) =>
+        existing.id == item.id ||
+        (itemUrl != null &&
+            itemUrl.isNotEmpty &&
+            existing.snapshotUrl == itemUrl));
     snapshotHistory.insert(0, item);
-    if (snapshotHistory.length > 20) {
-      snapshotHistory.removeLast();
+    snapshotHistory.sort((a, b) => b.timestamp.compareTo(a.timestamp));
+    if (snapshotHistory.length > maxEventHistory) {
+      snapshotHistory.removeRange(maxEventHistory, snapshotHistory.length);
     }
   }
 
@@ -586,6 +630,7 @@ class DashboardController extends GetxController {
     serverHost.value = AppConstants.apiBaseUrl;
     cameraRefreshCounter.value++;
     await _signalRService?.reconnectWithNewUrl();
+    await _fetchThresholdsFromBackend();
     await _prefetchInitialTelemetry();
   }
 

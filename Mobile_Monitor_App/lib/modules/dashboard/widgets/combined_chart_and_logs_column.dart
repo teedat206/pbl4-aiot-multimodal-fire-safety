@@ -94,11 +94,14 @@ class _CombinedChartAndLogsColumnState
         rawHums.length,
         (i) => FlSpot(i.toDouble(), rawHums[i].y.clamp(0.0, 100.0)),
       );
+      final gasScaleMax = controller.gasThresholdPpm.value >= 1500.0
+          ? 2000.0
+          : (controller.gasThresholdPpm.value * 1.25).clamp(500.0, 5000.0);
       final gasSpots = List<FlSpot>.generate(
         rawGas.length,
         (i) => FlSpot(
           i.toDouble(),
-          (rawGas[i].y / 500.0 * 100.0).clamp(0.0, 100.0),
+          (rawGas[i].y / gasScaleMax * 100.0).clamp(0.0, 100.0),
         ),
       );
       final statusSpots = List<FlSpot>.generate(
@@ -547,19 +550,19 @@ class _CombinedChartAndLogsColumnState
                 SizedBox(height: 82, child: statusChart),
             ],
             const SizedBox(height: 6),
-            const Row(
+            Row(
               children: [
                 Expanded(
                   child: Text(
-                    'Dải chuẩn hóa: 0–60 °C · 0–100% RH · 0–500 ppm',
+                    'Dải chuẩn hóa: 0–60 °C · 0–100% RH · 0–${gasScaleMax.toInt()} ppm',
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
+                    style: const TextStyle(
                       fontSize: 10,
                       color: AppColors.textMuted,
                     ),
                   ),
                 ),
-                Text(
+                const Text(
                   'UTC+7',
                   style: TextStyle(
                     fontSize: 10,

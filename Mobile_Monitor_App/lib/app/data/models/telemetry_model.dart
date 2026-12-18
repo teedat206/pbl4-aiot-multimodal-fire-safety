@@ -20,6 +20,8 @@ class TelemetryModel {
   final double yoloConf;
   final double bboxArea;
   final String decision;
+  final double? gasThresholdPpm;
+  final double? tempThresholdC;
   final String? snapshotUrl;
   final String? snapshotBase64;
   final DateTime? timestampUtc;
@@ -41,10 +43,27 @@ class TelemetryModel {
     this.yoloConf = 0.0,
     this.bboxArea = 0.0,
     this.decision = '',
+    this.gasThresholdPpm,
+    this.tempThresholdC,
     this.snapshotUrl,
     this.snapshotBase64,
     this.timestampUtc,
   });
+
+  static double? _readNullableDouble(
+    Map<String, dynamic> json,
+    List<String> keys,
+  ) {
+    for (final k in keys) {
+      final v = json[k];
+      if (v is num && v.isFinite) return v.toDouble();
+      if (v is String) {
+        final parsed = double.tryParse(v);
+        if (parsed != null && parsed.isFinite) return parsed;
+      }
+    }
+    return null;
+  }
 
   static double _readDouble(
     Map<String, dynamic> json,
@@ -303,6 +322,14 @@ class TelemetryModel {
       bboxArea: _readDouble(json, ['bboxArea', 'bbox_area', 'BboxArea'])
           .clamp(0.0, 1.0),
       decision: parsedDecision,
+      gasThresholdPpm: _readNullableDouble(
+        json,
+        ['gasThresholdPpm', 'GasThresholdPpm', 'gas_threshold_ppm'],
+      ),
+      tempThresholdC: _readNullableDouble(
+        json,
+        ['tempThresholdC', 'TempThresholdC', 'temp_threshold_c'],
+      ),
       snapshotUrl: _readString(
         json,
         ['snapshotUrl', 'SnapshotUrl', 'snapshot_url', 'imageUrl', 'image_url'],
