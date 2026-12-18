@@ -49,6 +49,12 @@ public sealed class AiModelOptions
     public float HighTempThresholdCelsius { get; set; } = 40.0f;
 
     /// <summary>
+    /// Ngưỡng nhiệt độ nhả cảnh báo T1 (°C) cho cơ chế hysteresis:
+    /// khi đã ở mức T1 (hoặc cao hơn), chỉ hạ về T0 khi nhiệt độ giảm xuống dưới ngưỡng này. Mặc định 38.0°C.
+    /// </summary>
+    public float HighTempHysteresisReleaseCelsius { get; set; } = 38.0f;
+
+    /// <summary>
     /// Bật cơ chế Hot-Reload: tự động nạp lại model ONNX khi file thay đổi
     /// mà không cần khởi động lại Server (dùng FileSystemWatcher).
     /// </summary>

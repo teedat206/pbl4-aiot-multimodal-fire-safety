@@ -72,7 +72,7 @@ public interface IFusionDecisionService
         float? visionSmokeConfidence);
 
     /// <summary>
-    /// Xác định mức cảnh báo cuối cùng 0–4 từ PredictedLevel của Random Forest kèm Anti-False-Alarm Gate.
+    /// Xác định mức cảnh báo cuối cùng 0–4 từ PredictedLevel của Random Forest kèm Anti-False-Alarm Gate và T1 hysteresis.
     /// </summary>
     Pbl4.FireSafety.Application.Features.Decision.RfAlertLevelResult EvaluateFinalLevel(
         int rfPredictedLevel,
@@ -82,5 +82,6 @@ public interface IFusionDecisionService
         float yoloConf,
         float tempC,
         float mqGasPpm,
-        Pbl4.FireSafety.Application.Options.AiModelOptions? options = null);
+        Pbl4.FireSafety.Application.Options.AiModelOptions? options = null,
+        int? previousLevel = null);
 }

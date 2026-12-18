@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
@@ -54,7 +53,8 @@ public class MqttIngestionService : BackgroundService
     private readonly string _clientId;
     private readonly ConcurrentDictionary<string, DateTime> _staleFlaggedDevices = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, TelemetryBroadcastDto> _lastBroadcastByDevice = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly CultureInfo ViCulture = new("vi-VN");
+    private readonly ConcurrentDictionary<string, int> _lastEvaluatedLevelByDevice = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _levelEvaluationLock = new();
     private IMqttClient? _mqttClient;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -865,24 +865,24 @@ public class MqttIngestionService : BackgroundService
         var visionConf = freshVision?.YoloConf ?? 0f;
         var visionBboxArea = freshVision?.BboxArea ?? 0f;
 
-        var evalResult = _fusionService.EvaluateFinalLevel(
+        var evalResult = EvaluateLevelWithHysteresis(
+            payload.DeviceId,
             sensorAiResult.PredictedLevel,
             fusionResult.FinalClass,
             effectiveYoloClass,
             visionDetected,
             visionConf,
             payload.Temp,
-            payload.MqGasPpm,
-            _aiModelOptions);
+            payload.MqGasPpm);
 
         var statusLevel = $"T{evalResult.Level}";
         var aiVisionStatus = BuildAiVisionStatusText(visionDetected, effectiveYoloClass);
-        var decisionText = BuildDecisionText(
-            evalResult.Level,
-            evalResult.IsAntiFalseAlarmTriggered,
+        var decisionText = RfAlertLevelEvaluator.BuildDecisionText(
+            evalResult,
             payload.Temp,
             payload.MqGasPpm,
-            aiVisionStatus);
+            aiVisionStatus,
+            _aiModelOptions);
 
         if (_hubService != null)
         {
@@ -1009,6 +1009,8 @@ public class MqttIngestionService : BackgroundService
                         continue;
                     }
 
+                    _lastEvaluatedLevelByDevice.TryRemove(kv.Key, out _);
+
                     _logger.LogWarning(
                         "📴 [OFFLINE/STALE] Thiết bị [{DeviceId}] không gửi telemetry mới trong {Age:F1}s (>{Max}s). Gắn cờ isStale=true gửi Webapp 1 lần, ngừng đẩy số cũ.",
                         kv.Key,
@@ -1124,33 +1126,34 @@ public class MqttIngestionService : BackgroundService
         };
     }
 
-    private string BuildDecisionText(
-        int level,
-        bool isAntiFalseAlarm,
+    private RfAlertLevelResult EvaluateLevelWithHysteresis(
+        string deviceId,
+        int rfPredictedLevel,
+        FireRiskClass fusionClass,
+        int yoloClass,
+        bool visionDetected,
+        float yoloConf,
         float tempC,
-        float gasPpm,
-        string aiVisionStatus)
+        float mqGasPpm)
     {
-        var highTempThreshold = _aiModelOptions.HighTempThresholdCelsius > 0
-            ? _aiModelOptions.HighTempThresholdCelsius
-            : 40f;
-        var gasLeakThreshold = _aiModelOptions.GasLeakThresholdPpm > 0
-            ? _aiModelOptions.GasLeakThresholdPpm
-            : 1500f;
-
-        if (isAntiFalseAlarm)
+        var key = string.IsNullOrWhiteSpace(deviceId) ? "esp32-s3-001" : deviceId;
+        lock (_levelEvaluationLock)
         {
-            return "An toàn (chặn báo cháy giả: cảm biến vật lý bình thường)";
+            int? previousLevel = _lastEvaluatedLevelByDevice.TryGetValue(key, out var prev) ? prev : null;
+            var result = _fusionService.EvaluateFinalLevel(
+                rfPredictedLevel,
+                fusionClass,
+                yoloClass,
+                visionDetected,
+                yoloConf,
+                tempC,
+                mqGasPpm,
+                _aiModelOptions,
+                previousLevel);
+
+            _lastEvaluatedLevelByDevice[key] = result.Level;
+            return result;
         }
-
-        return level switch
-        {
-            1 => string.Format(ViCulture, "Nhiệt độ {0:0.0} °C vượt mốc {1:0} °C", tempC, highTempThreshold),
-            2 => string.Format(ViCulture, "Rò rỉ khí gas {0:0.0} ppm vượt mốc {1:0} ppm", gasPpm, gasLeakThreshold),
-            3 => string.Format(ViCulture, "Nguy hiểm: {0} (T={1:0.0} °C, Gas={2:0.0} ppm)", aiVisionStatus, tempC, gasPpm),
-            4 => string.Format(ViCulture, "Cảnh báo cháy khẩn cấp: {0} (T={1:0.0} °C, Gas={2:0.0} ppm)", aiVisionStatus, tempC, gasPpm),
-            _ => "An toàn"
-        };
     }
 
     private async Task PublishRfStatusAsync(
@@ -1176,15 +1179,15 @@ public class MqttIngestionService : BackgroundService
             ? "pbl4/rf-status"
             : _mqttOptions.RfStatusTopic;
 
-        var evalResult = preEvaluatedResult ?? _fusionService.EvaluateFinalLevel(
+        var evalResult = preEvaluatedResult ?? EvaluateLevelWithHysteresis(
+            targetDeviceId,
             sensorAiResult.PredictedLevel,
             fusionResult.FinalClass,
             yoloClass,
             visionDetected,
             yoloConf,
             tempC,
-            mqGasPpm,
-            _aiModelOptions);
+            mqGasPpm);
         var level = evalResult.Level;
         var rfLabel = evalResult.RfLabel;
         var prob = MathF.Round(sensorAiResult.Confidence, 4);

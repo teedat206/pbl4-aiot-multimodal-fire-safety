@@ -371,4 +371,101 @@ public class RandomForestServiceTests
         Assert.Equal(expectedAntiFalseAlarm, result.IsAntiFalseAlarmTriggered);
         Assert.Equal(expectedLevel == 0 ? 0 : 1, result.RfLabel);
     }
+
+    [Theory]
+    [InlineData(39.6f, 0, null, 0, "An toàn", false)]
+    [InlineData(39.6f, 1, null, 1, "Nhiệt độ 39,6 °C tăng cao (cảnh báo sớm T1)", false)]
+    [InlineData(39.9f, 0, null, 0, "An toàn", false)]
+    [InlineData(39.9f, 1, null, 1, "Nhiệt độ 39,9 °C tăng cao (cảnh báo sớm T1)", false)]
+    [InlineData(39.96f, 1, 0, 1, "cảnh báo sớm T1", false)] // Không làm tròn lên 40 trước khi so sánh
+    [InlineData(40.0f, 0, null, 1, "Nhiệt độ 40,0 °C vượt mốc 40 °C", true)]
+    [InlineData(40.0f, 1, 0, 1, "Nhiệt độ 40,0 °C vượt mốc 40 °C", true)]
+    [InlineData(40.7f, 1, 0, 1, "Nhiệt độ 40,7 °C vượt mốc 40 °C", true)]
+    public void BuildDecisionText_TemperatureBoundaries_NeverClaimsOver40BelowThreshold(
+        float tempC,
+        int rfPredictedLevel,
+        int? previousLevel,
+        int expectedLevel,
+        string expectedDecisionSubstring,
+        bool expectOver40Phrase)
+    {
+        var result = RfAlertLevelEvaluator.EvaluateWithDetail(
+            rfPredictedLevel,
+            FireRiskClass.Safe,
+            yoloClass: 0,
+            visionDetected: false,
+            yoloConf: 0f,
+            tempC: tempC,
+            mqGasPpm: 395f,
+            options: null,
+            previousLevel: previousLevel);
+
+        var decision = RfAlertLevelEvaluator.BuildDecisionText(
+            result,
+            tempC,
+            395f,
+            "Không phát hiện lửa");
+
+        Assert.Equal(expectedLevel, result.Level);
+        Assert.Contains(expectedDecisionSubstring, decision);
+        if (expectOver40Phrase)
+        {
+            Assert.Contains("vượt mốc 40 °C", decision);
+        }
+        else
+        {
+            Assert.DoesNotContain("vượt mốc 40", decision);
+        }
+    }
+
+    [Fact]
+    public void EvaluateWithDetail_T1Hysteresis_PreventsFlipFlopAround40AndReleasesBelow38()
+    {
+        // 1. 40.7°C -> bật T1 vượt mốc 40°C
+        var step1 = RfAlertLevelEvaluator.EvaluateWithDetail(1, FireRiskClass.LowRisk, 0, false, 0f, 40.7f, 396.3f, previousLevel: null);
+        Assert.Equal(1, step1.Level);
+        Assert.Equal(T1TriggerReason.TempThresholdExceeded, step1.T1Reason);
+        Assert.Equal("Nhiệt độ 40,7 °C vượt mốc 40 °C", RfAlertLevelEvaluator.BuildDecisionText(step1, 40.7f, 396.3f, "Không phát hiện lửa"));
+
+        // 2. Hạ về 39.2°C (RF=0) -> giữ T1 nhờ hysteresis (không nhảy xuống T0)
+        var step2 = RfAlertLevelEvaluator.EvaluateWithDetail(0, FireRiskClass.Safe, 0, false, 0f, 39.2f, 388.1f, previousLevel: step1.Level);
+        Assert.Equal(1, step2.Level);
+        Assert.Equal(T1TriggerReason.HysteresisHold, step2.T1Reason);
+        var decision2 = RfAlertLevelEvaluator.BuildDecisionText(step2, 39.2f, 388.1f, "Không phát hiện lửa");
+        Assert.DoesNotContain("vượt mốc 40", decision2);
+        Assert.Contains("duy trì cảnh báo T1", decision2);
+
+        // 3. Nhích lên 39.6°C (RF=1) -> vẫn T1 nhưng ghi đúng lý do cảnh báo sớm, không ghi vượt mốc 40°C
+        var step3 = RfAlertLevelEvaluator.EvaluateWithDetail(1, FireRiskClass.LowRisk, 0, false, 0f, 39.6f, 395.6f, previousLevel: step2.Level);
+        Assert.Equal(1, step3.Level);
+        Assert.Equal(T1TriggerReason.AiModelEarlyWarning, step3.T1Reason);
+        Assert.Equal("Nhiệt độ 39,6 °C tăng cao (cảnh báo sớm T1)", RfAlertLevelEvaluator.BuildDecisionText(step3, 39.6f, 395.6f, "Không phát hiện lửa"));
+
+        // 4. Tại biên 38.0°C (RF=0) -> vẫn giữ T1
+        var step4 = RfAlertLevelEvaluator.EvaluateWithDetail(0, FireRiskClass.Safe, 0, false, 0f, 38.0f, 350f, previousLevel: step3.Level);
+        Assert.Equal(1, step4.Level);
+        Assert.Equal(T1TriggerReason.HysteresisHold, step4.T1Reason);
+
+        // 5. Hạ dưới 38.0°C (37.9°C, RF=0) -> nhả về T0 An toàn
+        var step5 = RfAlertLevelEvaluator.EvaluateWithDetail(0, FireRiskClass.Safe, 0, false, 0f, 37.9f, 350f, previousLevel: step4.Level);
+        Assert.Equal(0, step5.Level);
+        Assert.Equal("An toàn", RfAlertLevelEvaluator.BuildDecisionText(step5, 37.9f, 350f, "Không phát hiện lửa"));
+    }
+
+    [Fact]
+    public void EvaluateWithDetail_T1Hysteresis_DoesNotAffectT2ToT4OrAntiFalseAlarm()
+    {
+        // Gas >= 1500 ppm dù temp < 40 và prev=1 vẫn lên T2 bình thường
+        var t2 = RfAlertLevelEvaluator.EvaluateWithDetail(2, FireRiskClass.MediumRisk, 0, false, 0f, 39.0f, 1600f, previousLevel: 1);
+        Assert.Equal(2, t2.Level);
+
+        // Ảnh lửa giả khi < 40°C & gas an toàn vẫn bị chặn về T0 dù prev=1
+        var fakeFire = RfAlertLevelEvaluator.EvaluateWithDetail(4, FireRiskClass.FireConfirmed, 1, true, 0.90f, 39.2f, 250f, previousLevel: 1);
+        Assert.Equal(0, fakeFire.Level);
+        Assert.True(fakeFire.IsAntiFalseAlarmTriggered);
+
+        // Cháy thật T4 khi >= 40°C + YOLO Fire
+        var t4 = RfAlertLevelEvaluator.EvaluateWithDetail(4, FireRiskClass.FireConfirmed, 1, true, 0.85f, 41.7f, 387.1f, previousLevel: 1);
+        Assert.Equal(4, t4.Level);
+    }
 }

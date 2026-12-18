@@ -166,7 +166,8 @@ public class FusionDecisionService : IFusionDecisionService
         float yoloConf,
         float tempC,
         float mqGasPpm,
-        AiModelOptions? options = null)
+        AiModelOptions? options = null,
+        int? previousLevel = null)
     {
         return RfAlertLevelEvaluator.EvaluateWithDetail(
             rfPredictedLevel,
@@ -176,6 +177,7 @@ public class FusionDecisionService : IFusionDecisionService
             yoloConf,
             tempC,
             mqGasPpm,
-            options);
+            options,
+            previousLevel);
     }
 }
