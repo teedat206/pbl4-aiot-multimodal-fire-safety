@@ -46,7 +46,14 @@ public class MqttIngestionService : BackgroundService
     private static readonly TimeSpan TelemetryFreshnessWindow = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan RfStatusPeriodicLogInterval = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan SnapshotCooldownWindow = TimeSpan.FromSeconds(10);
-    private static readonly TimeSpan SnapshotInlineWaitBudget = TimeSpan.FromMilliseconds(700);
+    private static readonly TimeSpan SnapshotInlineWaitBudget = TimeSpan.FromMilliseconds(400);
+    private static readonly TimeSpan TelemetryStaleWindow = TimeSpan.FromSeconds(10);
+    private static readonly string[] TempKeys = ["temp", "temp_c", "temperature"];
+    private static readonly string[] HumidityKeys = ["humidity", "humidity_pct", "hum"];
+    private static readonly string[] GasKeys = ["gas", "gas_smoke_ppm", "mq_gas_ppm", "gas_ppm", "smoke", "smoke_ppm", "co", "co_ppm"];
+    private readonly string _clientId;
+    private readonly ConcurrentDictionary<string, DateTime> _staleFlaggedDevices = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, TelemetryBroadcastDto> _lastBroadcastByDevice = new(StringComparer.OrdinalIgnoreCase);
     private static readonly CultureInfo ViCulture = new("vi-VN");
     private IMqttClient? _mqttClient;
 
@@ -80,6 +87,24 @@ public class MqttIngestionService : BackgroundService
         _fusionService = fusionService;
         _hubService = hubService;
         _snapshotClient = snapshotClient;
+        _clientId = BuildUniqueClientId(_mqttOptions.ClientId);
+    }
+
+    /// <summary>
+    /// Tạo ClientId duy nhất theo từng lần chạy/máy: {prefix}-{tênMáy}-{PID}-{6 ký tự ngẫu nhiên},
+    /// tránh việc EMQX Cloud ngắt session cũ khi có instance Backend thứ hai kết nối cùng ClientId.
+    /// </summary>
+    private static string BuildUniqueClientId(string? prefix)
+    {
+        var basePrefix = string.IsNullOrWhiteSpace(prefix) ? "pbl4-backend" : prefix.Trim();
+        var machine = new string(Environment.MachineName.ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
+        if (machine.Length > 12)
+        {
+            machine = machine[..12];
+        }
+
+        var rand = Guid.NewGuid().ToString("N")[..6];
+        return $"{basePrefix}-{machine}-{Environment.ProcessId}-{rand}";
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -93,6 +118,9 @@ public class MqttIngestionService : BackgroundService
         _mqttClient.ConnectedAsync += OnConnectedAsync;
         _mqttClient.DisconnectedAsync += OnDisconnectedAsync;
         _mqttClient.ApplicationMessageReceivedAsync += OnMessageReceivedAsync;
+
+        // Theo dõi thiết bị Edge mất tín hiệu (stale > 10s) để Webapp hiển thị đúng trạng thái offline
+        _ = Task.Run(() => StaleWatcherLoopAsync(stoppingToken), stoppingToken);
 
         // 2. Vòng lặp duy trì kết nối (Auto-Reconnect với Backoff)
         while (!stoppingToken.IsCancellationRequested)
@@ -168,9 +196,7 @@ public class MqttIngestionService : BackgroundService
     {
         var builder = new MqttClientOptionsBuilder()
             .WithTcpServer(_mqttOptions.Host, _mqttOptions.Port)
-            .WithClientId(string.IsNullOrWhiteSpace(_mqttOptions.ClientId)
-                ? $"pbl4-backend-{Guid.NewGuid():N}"
-                : _mqttOptions.ClientId)
+            .WithClientId(_clientId)
             .WithKeepAlivePeriod(TimeSpan.FromSeconds(_mqttOptions.KeepAliveSeconds))
             .WithCleanSession();
 
@@ -229,8 +255,12 @@ public class MqttIngestionService : BackgroundService
     private Task OnDisconnectedAsync(MqttClientDisconnectedEventArgs args)
     {
         _logger.LogWarning(
-            "Mất kết nối với MQTT Broker. Lý do: {Reason}. Client sẽ tự động kết nối lại...",
-            args.Reason);
+            "Mất kết nối với MQTT Broker [ClientId={ClientId}]. Lý do: {Reason} | ReasonString: {ReasonString} | Ngoại lệ: {Error} | ĐãKếtNốiTrước: {WasConnected}. Sẽ tự động kết nối lại (backoff 2s→30s) và đăng ký lại toàn bộ topic...",
+            _clientId,
+            args.Reason,
+            args.ReasonString ?? "(không có)",
+            args.Exception?.Message ?? "(không có)",
+            args.ClientWasConnected);
         return Task.CompletedTask;
     }
 
@@ -248,6 +278,16 @@ public class MqttIngestionService : BackgroundService
             return;
         }
 
+        // Bỏ qua bản tin RETAINED cũ lưu trên EMQX Cloud (dữ liệu lỗi thời, không phải đo đạc thực tế hiện tại)
+        if (args.ApplicationMessage.Retain)
+        {
+            _logger.LogWarning(
+                "⚠️ [RETAINED-IGNORED] Bỏ qua bản tin retained cũ trên topic [{Topic}] ({Bytes}B). Hãy xóa retained message trên EMQX nếu còn tồn tại.",
+                topic,
+                payloadBytes.Length);
+            return;
+        }
+
         // 2. Kiểm tra nếu gói tin thuộc kênh Vision JSON từ AI Server (pbl4/vision)
         if (topic.EndsWith("/vision", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(topic, _mqttOptions.VisionTopic, StringComparison.OrdinalIgnoreCase))
@@ -262,6 +302,17 @@ public class MqttIngestionService : BackgroundService
 
         try
         {
+            // Không biến trường thiếu/sai tên thành 0 âm thầm: bắt buộc có đủ nhiệt độ, độ ẩm, khí (dạng số)
+            if (!HasRequiredSensorFields(jsonString, out var missingFields))
+            {
+                _logger.LogWarning(
+                    "⚠️ [TELEMETRY-REJECTED] Gói tin từ [{Topic}] thiếu/không phải số cho các trường: {Missing}. Từ chối để không đẩy 0 °C / 0 % / 0 ppm giả. Nội dung: {Json}",
+                    topic,
+                    missingFields,
+                    jsonString);
+                return;
+            }
+
             var payloadDto = JsonSerializer.Deserialize<TelemetryPayloadDto>(jsonString, JsonOptions)
                 ?.WithNormalizedAliases();
 
@@ -427,7 +478,7 @@ public class MqttIngestionService : BackgroundService
             else
             {
                 _logger.LogWarning(
-                    "⚠️ [CACHE-EXPIRED] Telemetry của [{DeviceId}] đã quá hạn {Age:F1}s (>{MaxAge}s). Đang dùng cảm biến mặc định (T=28.0, H=60.0, MqGas=0.0).",
+                    "⚠️ [CACHE-EXPIRED] Telemetry của [{DeviceId}] đã quá hạn {Age:F1}s (>{MaxAge}s). Bỏ qua suy luận RF/publish cho gói vision này (không dùng cảm biến mặc định giả).",
                     deviceId,
                     telemetryAge.TotalSeconds,
                     TelemetryFreshnessWindow.TotalSeconds);
@@ -436,15 +487,21 @@ public class MqttIngestionService : BackgroundService
         else if (!_latestTelemetryByDevice.IsEmpty)
         {
             _logger.LogWarning(
-                "⚠️ [PAIRING-MISMATCH] Nhận pbl4/vision cho [{DeviceId}] nhưng không có Telemetry khớp ID! Các device Telemetry hiện có: [{TelemetryDevices}]. Đang dùng cảm biến mặc định (T=28.0, H=60.0, MqGas=0.0).",
+                "⚠️ [PAIRING-MISMATCH] Nhận pbl4/vision cho [{DeviceId}] nhưng không có Telemetry khớp ID! Các device Telemetry hiện có: [{TelemetryDevices}]. Bỏ qua suy luận RF/publish cho gói vision này (không dùng cảm biến mặc định giả).",
                 deviceId,
                 string.Join(", ", _latestTelemetryByDevice.Keys));
         }
         else
         {
             _logger.LogWarning(
-                "⚠️ [CACHE-MISS] Nhận pbl4/vision cho [{DeviceId}] nhưng chưa có gói pbl4/telemetry nào. Đang dùng cảm biến mặc định (T=28.0, H=60.0, MqGas=0.0).",
+                "⚠️ [CACHE-MISS] Nhận pbl4/vision cho [{DeviceId}] nhưng chưa có gói pbl4/telemetry nào. Bỏ qua suy luận RF/publish cho gói vision này (không dùng cảm biến mặc định giả).",
                 deviceId);
+        }
+
+        // Chưa có telemetry thật còn hạn của đúng device -> không chạy RF với số liệu giả, không publish rf-status
+        if (cachedSensor == null)
+        {
+            return;
         }
 
         var sensorAiResult = _rfService.Predict(
@@ -644,6 +701,10 @@ public class MqttIngestionService : BackgroundService
     {
         var utcNow = DateTime.UtcNow;
         _latestTelemetryByDevice[payload.DeviceId] = (payload, utcNow);
+        if (_staleFlaggedDevices.TryRemove(payload.DeviceId, out _))
+        {
+            _logger.LogInformation("✅ [ONLINE] Thiết bị [{DeviceId}] đã gửi telemetry trở lại.", payload.DeviceId);
+        }
 
         // Cảnh báo chất lượng không khí riêng từ MQ-135 (aqi_ppm không đưa vào ONNX)
         if (payload.Aqi >= 150f)
@@ -847,6 +908,7 @@ public class MqttIngestionService : BackgroundService
                 utcNow);
 
             var telemetryBroadcast = baseBroadcast with { SnapshotUrl = snapshotUrl };
+            _lastBroadcastByDevice[payload.DeviceId] = telemetryBroadcast;
             await _hubService.BroadcastTelemetryAsync(telemetryBroadcast);
 
             // Nếu AI Server phản hồi chậm (>700ms nhưng <2.5s), tiếp tục chờ nền để không làm chậm nhịp MQTT 1s/lần
@@ -893,6 +955,85 @@ public class MqttIngestionService : BackgroundService
             payload.Humidity,
             payload.MqGasPpm,
             evalResult);
+    }
+
+    private static bool HasRequiredSensorFields(string json, out string missing)
+    {
+        missing = string.Empty;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                missing = "payload không phải JSON object";
+                return false;
+            }
+
+            var numericKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var p in doc.RootElement.EnumerateObject())
+            {
+                if (p.Value.ValueKind == JsonValueKind.Number)
+                {
+                    numericKeys.Add(p.Name);
+                }
+            }
+
+            var miss = new List<string>();
+            if (!TempKeys.Any(numericKeys.Contains)) miss.Add("temp_c");
+            if (!HumidityKeys.Any(numericKeys.Contains)) miss.Add("humidity_pct");
+            if (!GasKeys.Any(numericKeys.Contains)) miss.Add("gas_smoke_ppm");
+
+            missing = string.Join(", ", miss);
+            return miss.Count == 0;
+        }
+        catch (JsonException)
+        {
+            missing = "JSON không hợp lệ";
+            return false;
+        }
+    }
+
+    private async Task StaleWatcherLoopAsync(CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(ct))
+            {
+                var now = DateTime.UtcNow;
+                foreach (var kv in _latestTelemetryByDevice)
+                {
+                    var age = now - kv.Value.ReceivedUtc;
+                    if (age <= TelemetryStaleWindow || !_staleFlaggedDevices.TryAdd(kv.Key, now))
+                    {
+                        continue;
+                    }
+
+                    _logger.LogWarning(
+                        "📴 [OFFLINE/STALE] Thiết bị [{DeviceId}] không gửi telemetry mới trong {Age:F1}s (>{Max}s). Gắn cờ isStale=true gửi Webapp 1 lần, ngừng đẩy số cũ.",
+                        kv.Key,
+                        age.TotalSeconds,
+                        TelemetryStaleWindow.TotalSeconds);
+
+                    if (_hubService != null && _lastBroadcastByDevice.TryGetValue(kv.Key, out var last))
+                    {
+                        var staleDto = last with
+                        {
+                            Timestamp = DateTimeOffset.Now.ToString("O"),
+                            Decision = $"Mất tín hiệu thiết bị (>{TelemetryStaleWindow.TotalSeconds:0}s không có dữ liệu mới)",
+                            SnapshotUrl = null,
+                            IsStale = true,
+                            DeviceOnline = false
+                        };
+                        await _hubService.BroadcastTelemetryAsync(staleDto, ct);
+                    }
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Dừng server
+        }
     }
 
     private async Task<(string? SnapshotUrl, Task<string?>? PendingTask)> ResolveSnapshotNonBlockingAsync(

@@ -57,7 +57,7 @@ public record TelemetryPayloadDto
 
         return this with
         {
-            Temp = Temp == 0f ? ReadFloatAlias("temp_c") ?? Temp : Temp,
+            Temp = Temp == 0f ? ReadFloatAlias("temp_c", "temperature") ?? Temp : Temp,
             Humidity = Humidity == 0f ? ReadFloatAlias("humidity_pct", "hum") ?? Humidity : Humidity,
             Gas = Gas == 0f ? ReadFloatAlias("gas_smoke_ppm", "mq_gas_ppm", "gas_ppm") ?? Gas : Gas,
             Smoke = Smoke == 0f ? ReadFloatAlias("smoke_ppm") ?? Smoke : Smoke,
@@ -142,6 +142,14 @@ public record TelemetryBroadcastDto
 
     [JsonPropertyName("snapshotUrl")]
     public string? SnapshotUrl { get; init; }
+
+    /// <summary>True khi thiết bị Edge mất tín hiệu (>10s không có telemetry mới); Webapp nên hiển thị offline.</summary>
+    [JsonPropertyName("isStale")]
+    public bool IsStale { get; init; }
+
+    /// <summary>False khi thiết bị Edge đang offline/stale.</summary>
+    [JsonPropertyName("deviceOnline")]
+    public bool DeviceOnline { get; init; } = true;
 }
 
 /// <summary>

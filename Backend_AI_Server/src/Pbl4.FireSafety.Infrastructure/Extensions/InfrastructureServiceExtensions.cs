@@ -58,7 +58,11 @@ public static class InfrastructureServiceExtensions
 
         // --- Mock Telemetry Service (TASK 3 Prototype / Local Demo) ---
         services.AddSingleton<IMockTelemetryStore, MockTelemetryStore>();
-        services.AddHostedService<MockTelemetryBackgroundService>();
+        // Mock chỉ bật khi MockTelemetry:Enabled = true (mặc định tắt để không sinh số liệu giả khi chạy thật)
+        if (configuration.GetValue<bool>("MockTelemetry:Enabled"))
+        {
+            services.AddHostedService<MockTelemetryBackgroundService>();
+        }
 
         // --- AI Services (ONNX) — đăng ký ở BE-04, BE-05 ---
         services.AddSingleton<RandomForestOnnxService>();
