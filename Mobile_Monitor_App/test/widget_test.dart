@@ -1,30 +1,32 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-
-import 'package:pbl4_app/main.dart';
+import 'package:get/get.dart';
+import 'package:pbl4_app/app/services/signalr_service.dart';
+import 'package:pbl4_app/modules/dashboard/controllers/dashboard_controller.dart';
+import 'package:pbl4_app/modules/dashboard/views/dashboard_view.dart';
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  testWidgets('DashboardView renders Control Room header & AI Vision card in Live waiting mode',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+    Get.testMode = true;
+    final controller = Get.put(DashboardController());
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
+    await tester.pumpWidget(const GetMaterialApp(home: DashboardView()));
     await tester.pump();
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    expect(find.text('PBL4 Fire Safety Monitor'), findsOneWidget);
+    expect(find.text('AI Vision'), findsOneWidget);
+    expect(find.text('Đang chờ tín hiệu từ Backend'), findsOneWidget);
+
+    if (Get.isRegistered<SignalRService>()) {
+      await Get.find<SignalRService>().stopConnection();
+    }
+    controller.onClose();
+    Get.reset();
   });
 }

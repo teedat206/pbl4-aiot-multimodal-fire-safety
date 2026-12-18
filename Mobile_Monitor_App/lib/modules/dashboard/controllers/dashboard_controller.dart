@@ -1,0 +1,878 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
+import 'package:fl_chart/fl_chart.dart';
+import 'package:flutter/foundation.dart';
+import 'package:get/get.dart';
+import '../../../app/data/models/alert_log_model.dart';
+import '../../../app/data/models/telemetry_model.dart';
+import '../../../app/services/fcm_service.dart';
+import '../../../app/services/signalr_service.dart';
+import '../../../core/constants/app_constants.dart';
+import '../../../core/services/app_settings_storage.dart';
+
+enum MetricType { all, temp, gas, smoke, co }
+
+enum AiSensitivityMode { high, standard, cooking }
+
+class DashboardEventItem {
+  final String id;
+  final DateTime timestamp;
+  final String title;
+  final String source;
+  final int level;
+  final bool hasSnapshot;
+  final String? snapshotId;
+  final String? snapshotUrl;
+  final Uint8List? snapshotBytes;
+
+  const DashboardEventItem({
+    required this.id,
+    required this.timestamp,
+    required this.title,
+    required this.source,
+    required this.level,
+    this.hasSnapshot = false,
+    this.snapshotId,
+    this.snapshotUrl,
+    this.snapshotBytes,
+  });
+
+  /// Quy tắc Figma: Ẩn/chặn nút "Xem ảnh" trên T0 nếu không có ảnh chụp thật.
+  bool get canViewSnapshot {
+    if (level == 0) {
+      return (snapshotBytes != null && snapshotBytes!.isNotEmpty) ||
+          (snapshotUrl != null && snapshotUrl!.isNotEmpty);
+    }
+    return hasSnapshot ||
+        (snapshotBytes != null && snapshotBytes!.isNotEmpty) ||
+        (snapshotUrl != null && snapshotUrl!.isNotEmpty);
+  }
+}
+
+class SnapshotItem {
+  final String id;
+  final DateTime timestamp;
+  final String source;
+  final int level;
+  final String note;
+  final String? snapshotUrl;
+  final Uint8List? snapshotBytes;
+
+  const SnapshotItem({
+    required this.id,
+    required this.timestamp,
+    required this.source,
+    required this.level,
+    required this.note,
+    this.snapshotUrl,
+    this.snapshotBytes,
+  });
+
+  bool get hasImage =>
+      (snapshotBytes != null && snapshotBytes!.isNotEmpty) ||
+      (snapshotUrl != null && snapshotUrl!.isNotEmpty);
+}
+
+class DashboardController extends GetxController {
+  // ─── Service dependency ──────────────────────────────────────────
+  SignalRService? _signalRService;
+  StreamSubscription<TelemetryModel>? _telemetrySubscription;
+  Worker? _alertWorker;
+  Worker? _connectionWorker;
+
+  // ─── Reactive sensor & AI values ─────────────────────────────────
+  final deviceId = 'esp32-s3-001'.obs;
+  final temperature = 0.0.obs;
+  final humidity = 0.0.obs;
+  final gasLevel = 0.0.obs;
+  final smokeLevel = 0.0.obs;
+  final coLevel = 0.0.obs;
+  final aqiLevel = 0.0.obs;
+
+  final currentAiClass = 0.obs;
+  final currentClassLabel = 'Đang chờ dữ liệu'.obs;
+  final latestDecision = ''.obs;
+  final yoloClass = 0.obs;
+  final yoloClassLabel = 'Chờ tín hiệu camera'.obs;
+  final yoloConf = 0.0.obs;
+  final bboxArea = 0.0.obs;
+
+  // ─── Nguồn thời gian cập nhật thống nhất (UTC+7 / Local) ─────────
+  final lastUpdatedAt = _truncateToSecond(DateTime.now()).obs;
+
+  // ─── Live (Mặc định) vs Demo (Mô phỏng) ──────────────────────────
+  final hasLiveSignal = false.obs;
+  final isMockMode = false.obs;
+
+  /// Có dữ liệu hiển thị khi đã nhận gói thật từ SignalR/REST HOẶC người dùng chủ động bật Demo
+  bool get hasData => hasLiveSignal.value || isMockMode.value;
+
+  /// Chuỗi giờ cập nhật định dạng `HH:mm:ss` dùng chung cho Top Bar & Modal chi tiết
+  String get lastUpdatedText =>
+      hasData ? formatHms(lastUpdatedAt.value) : '--:--:--';
+
+  // ─── Combined chart filter chips (chỉ 3 đường cảm biến thật + Trạng thái) ─
+  final showTempSeries = true.obs;
+  final showHumiditySeries = true.obs;
+  final showGasSeries = true.obs;
+  final showStatusSeries = true.obs;
+
+  // ─── Quick controls & server settings ────────────────────────────
+  final selectedMetric = MetricType.all.obs;
+  final selectedAiMode = AiSensitivityMode.standard.obs;
+  final isCameraRunning = true.obs;
+  final cameraRefreshCounter = 0.obs;
+  final snapshotBytes = Rxn<Uint8List>();
+  final telemetrySnapshotUrl = RxnString();
+  final serverHost = AppConstants.apiBaseUrl.obs;
+
+  // ─── Events & Snapshot history ───────────────────────────────────
+  final eventLogs = <DashboardEventItem>[].obs;
+  final snapshotHistory = <SnapshotItem>[].obs;
+
+  // ─── FIFO Queues for chart (max 60 points cho từng biến) ──────────
+  static const int maxDataPoints = 60;
+  final tempChartData = <FlSpot>[].obs;
+  final humidityChartData = <FlSpot>[].obs;
+  final gasChartData = <FlSpot>[].obs;
+  final smokeChartData = <FlSpot>[].obs;
+  final coChartData = <FlSpot>[].obs;
+  final statusChartData = <FlSpot>[].obs;
+  final sampleTimestamps = <DateTime>[].obs;
+
+  double _timeCounter = 0;
+  Timer? _mockTimer;
+  bool _isDisposed = false;
+  final Random _random = Random();
+  final _fallbackConnected = false.obs;
+  final _fallbackAlerts = <AlertLogModel>[].obs;
+  final _fallbackError = RxnString();
+
+  // ─── Connection, alerts & alarm status ──────────────────────────
+  RxBool get isConnected => _signalRService?.isConnected ?? _fallbackConnected;
+  RxList<AlertLogModel> get recentAlerts =>
+      _signalRService?.recentAlerts ?? _fallbackAlerts;
+  RxnString get connectionError =>
+      _signalRService?.connectionError ?? _fallbackError;
+  RxBool get isAlarmPlaying => FcmService.isAlarmPlaying;
+  RxBool get soundEnabled => FcmService.soundEnabled;
+  RxBool get audioBlockedOnWeb => FcmService.audioBlockedOnWeb;
+
+  String get hostDisplayLabel {
+    final uri = Uri.tryParse(serverHost.value);
+    if (uri != null && uri.host.isNotEmpty) {
+      return uri.hasPort ? '${uri.host}:${uri.port}' : uri.host;
+    }
+    return AppConstants.activeHost;
+  }
+
+  String get shortHostLabel {
+    final uri = Uri.tryParse(serverHost.value);
+    if (uri != null && uri.host.isNotEmpty) return uri.host;
+    return AppConstants.activeHost;
+  }
+
+  String get aiVisionSummaryText {
+    if (!hasData) {
+      return 'AI Vision · Đang chờ tín hiệu';
+    }
+    final label = yoloClassLabel.value.trim();
+    if (label.isNotEmpty) {
+      if (yoloClass.value > 0 && yoloConf.value > 0) {
+        return 'AI Vision · $label (${(yoloConf.value * 100).toStringAsFixed(0)}%)';
+      }
+      return 'AI Vision · $label';
+    }
+    switch (yoloClass.value) {
+      case 1:
+        return 'AI Vision · Phát hiện Lửa (${(yoloConf.value * 100).toStringAsFixed(0)}%)';
+      case 2:
+        return 'AI Vision · Phát hiện Khói (${(yoloConf.value * 100).toStringAsFixed(0)}%)';
+      default:
+        return 'AI Vision · Không phát hiện lửa';
+    }
+  }
+
+  String get statusDetailDescription {
+    if (!hasData) {
+      return isConnected.value
+          ? 'Đã kết nối Backend — đang chờ gói ReceiveTelemetry đầu tiên'
+          : 'Chưa kết nối Backend — nhấn Kết nối để cấu hình URL hoặc bật Demo';
+    }
+    if (hasLiveSignal.value && latestDecision.value.isNotEmpty) {
+      return latestDecision.value;
+    }
+    final tempStr = formatDecimalVi(temperature.value);
+    switch (currentAiClass.value) {
+      case 0:
+        return 'Nhiệt độ $tempStr °C · Độ ẩm ${humidity.value.toStringAsFixed(0)}% · Khí ${gasLevel.value.toStringAsFixed(0)} ppm — Môi trường ổn định';
+      case 1:
+        return '$tempStr °C trong nhà · vượt mốc 40 °C';
+      case 2:
+        return 'Khí/Khói ${gasLevel.value.toStringAsFixed(0)} ppm · $aiVisionSummaryText';
+      case 3:
+        return 'Nguy hiểm cao: Nhiệt $tempStr °C · Khí ${gasLevel.value.toStringAsFixed(0)} ppm';
+      case 4:
+      default:
+        return 'BÁO ĐỘNG CHÁY: $aiVisionSummaryText · Nhiệt $tempStr °C';
+    }
+  }
+
+  @override
+  void onInit() {
+    super.onInit();
+    // Đồng bộ URL đã được hydrate sẵn từ localStorage / ?api=... (không ghi đè về mặc định)
+    serverHost.value = AppConstants.apiBaseUrl;
+
+    if (Get.isRegistered<SignalRService>()) {
+      _signalRService = Get.find<SignalRService>();
+      _subscribeToTelemetry();
+      _prefetchInitialTelemetry();
+    }
+
+    // Chỉ khôi phục chế độ Demo nếu người dùng chủ động bật trước khi F5
+    if (AppConstants.initialDemoMode) {
+      setDemoMode(true);
+    }
+  }
+
+  @override
+  void onClose() {
+    _isDisposed = true;
+    _mockTimer?.cancel();
+    _mockTimer = null;
+    _telemetrySubscription?.cancel();
+    _alertWorker?.dispose();
+    _connectionWorker?.dispose();
+    super.onClose();
+  }
+
+  void _stopMockDataTimer() {
+    _mockTimer?.cancel();
+    _mockTimer = null;
+    if (isMockMode.value) {
+      isMockMode.value = false;
+    }
+    if (AppConstants.initialDemoMode) {
+      AppConstants.initialDemoMode = false;
+      AppSettingsStorage.saveDemoMode(false);
+    }
+  }
+
+  void _switchToLiveMode() {
+    _stopMockDataTimer();
+    if (!hasLiveSignal.value) {
+      hasLiveSignal.value = true;
+      _resetSeriesForLiveData();
+    }
+  }
+
+  void _subscribeToTelemetry() {
+    _telemetrySubscription?.cancel();
+    _telemetrySubscription =
+        _signalRService!.telemetryStream.listen((telemetry) {
+      _switchToLiveMode();
+      applyTelemetry(telemetry);
+    });
+
+    // Tắt mock timer ngay khi SignalR chuyển sang trạng thái kết nối sống
+    _connectionWorker?.dispose();
+    _connectionWorker = ever<bool>(_signalRService!.isConnected, (connected) {
+      if (connected) {
+        _stopMockDataTimer();
+      }
+    });
+
+    _alertWorker?.dispose();
+    _alertWorker =
+        ever<List<AlertLogModel>>(_signalRService!.recentAlerts, (alerts) {
+      if (alerts.isEmpty) return;
+      final latest = alerts.first;
+      _prependEvent(
+        DashboardEventItem(
+          id: 'alert_${latest.id}',
+          timestamp: latest.timestamp,
+          title: latest.message,
+          source: latest.alertType,
+          level: currentAiClass.value,
+          hasSnapshot: currentAiClass.value > 0 &&
+              (snapshotBytes.value != null ||
+                  (telemetrySnapshotUrl.value?.isNotEmpty ?? false)),
+          snapshotUrl: telemetrySnapshotUrl.value,
+          snapshotBytes: snapshotBytes.value,
+        ),
+      );
+    });
+  }
+
+  /// Bật/tắt chế độ Mô phỏng (Demo) từ modal Cấu hình kết nối và lưu bền vững qua F5.
+  /// Khi bật: nạp chuỗi minh họa 60 điểm & chạy timer 1s/nhịp.
+  /// Khi tắt: dừng timer và đưa về trạng thái Live chờ gói thật nếu chưa có tín hiệu Live.
+  void setDemoMode(bool enabled) {
+    AppConstants.initialDemoMode = enabled;
+    AppSettingsStorage.saveDemoMode(enabled);
+    if (enabled) {
+      hasLiveSignal.value = false;
+      isMockMode.value = true;
+      _initMockData();
+      _startMockDataTimer();
+    } else {
+      _stopMockDataTimer();
+      if (!hasLiveSignal.value) {
+        _resetSeriesToWaitingState();
+      }
+    }
+  }
+
+  void _resetSeriesToWaitingState() {
+    tempChartData.clear();
+    humidityChartData.clear();
+    gasChartData.clear();
+    smokeChartData.clear();
+    coChartData.clear();
+    statusChartData.clear();
+    sampleTimestamps.clear();
+    eventLogs.clear();
+    snapshotHistory.clear();
+    temperature.value = 0.0;
+    humidity.value = 0.0;
+    gasLevel.value = 0.0;
+    smokeLevel.value = 0.0;
+    coLevel.value = 0.0;
+    aqiLevel.value = 0.0;
+    currentAiClass.value = 0;
+    currentClassLabel.value = 'Đang chờ dữ liệu';
+    latestDecision.value = '';
+    yoloClass.value = 0;
+    yoloClassLabel.value = 'Chờ tín hiệu camera';
+    yoloConf.value = 0.0;
+    bboxArea.value = 0.0;
+    telemetrySnapshotUrl.value = null;
+    snapshotBytes.value = null;
+    _timeCounter = 0;
+  }
+
+  void _resetSeriesForLiveData() {
+    tempChartData.clear();
+    humidityChartData.clear();
+    gasChartData.clear();
+    smokeChartData.clear();
+    coChartData.clear();
+    statusChartData.clear();
+    sampleTimestamps.clear();
+    eventLogs.clear();
+    snapshotHistory.clear();
+    _timeCounter = 0;
+  }
+
+  Future<void> _prefetchInitialTelemetry() async {
+    if (_signalRService == null) return;
+    final records = await _signalRService!.fetchRecentTelemetry(count: 30);
+    if (records.isEmpty) return;
+
+    _stopMockDataTimer();
+    hasLiveSignal.value = true;
+    _resetSeriesForLiveData();
+    for (final item in records) {
+      applyTelemetry(item);
+    }
+  }
+
+  /// Cập nhật dữ liệu cảm biến + AI Vision và đẩy vào các hàng đợi FIFO (tối đa 60 điểm)
+  /// đồng bộ hoàn toàn với `lastUpdatedAt` trong cùng một chu kỳ.
+  void applyTelemetry(TelemetryModel telemetry) {
+    // Ưu tiên timestamp đã parse từ payload Backend (UTC -> local UTC+7);
+    // chỉ fallback sang DateTime.now() khi payload thiếu hoặc lỗi định dạng.
+    final DateTime ts = (telemetry.timestampUtc ?? DateTime.now()).toLocal();
+    deviceId.value = telemetry.deviceId;
+    temperature.value = telemetry.temp;
+    if (telemetry.humidity > 0) {
+      humidity.value = telemetry.humidity;
+    }
+    gasLevel.value = telemetry.gas;
+    smokeLevel.value = telemetry.smoke;
+    coLevel.value = telemetry.co;
+    if (telemetry.aqi > 0) {
+      aqiLevel.value = telemetry.aqi;
+    }
+
+    currentAiClass.value = telemetry.aiClass.clamp(0, 4);
+    if (telemetry.classLabel.isNotEmpty) {
+      currentClassLabel.value = telemetry.classLabel;
+    }
+    if (telemetry.decision.isNotEmpty) {
+      latestDecision.value = telemetry.decision;
+    }
+    yoloClass.value = telemetry.yoloClass;
+    yoloClassLabel.value = telemetry.aiVisionStatus.isNotEmpty
+        ? telemetry.aiVisionStatus
+        : (telemetry.yoloClass == 0
+            ? 'Không phát hiện lửa'
+            : (telemetry.yoloClass == 1 ? 'Phát hiện lửa' : 'Phát hiện khói'));
+    yoloConf.value = telemetry.yoloConf > 0
+        ? telemetry.yoloConf
+        : (_signalRService?.latestVisionConfidence.value ?? 0.0);
+    bboxArea.value = telemetry.bboxArea;
+
+    Uint8List? decodedBytes;
+    final String? resolvedSnapshotUrl =
+        AppConstants.resolveSnapshotUrl(telemetry.snapshotUrl);
+    final bool isNewSnapshotUrl = resolvedSnapshotUrl != null &&
+        resolvedSnapshotUrl != telemetrySnapshotUrl.value;
+    if (resolvedSnapshotUrl != null) {
+      telemetrySnapshotUrl.value = resolvedSnapshotUrl;
+    }
+    if (telemetry.snapshotBase64 != null &&
+        telemetry.snapshotBase64!.isNotEmpty) {
+      try {
+        final rawB64 = telemetry.snapshotBase64!.contains(',')
+            ? telemetry.snapshotBase64!.split(',').last
+            : telemetry.snapshotBase64!;
+        decodedBytes = base64Decode(rawB64);
+        snapshotBytes.value = decodedBytes;
+      } catch (e) {
+        debugPrint('[Snapshot] Lỗi giải mã base64 snapshot: $e');
+      }
+    }
+
+    // Đồng bộ mảng biểu đồ + trục thời gian + đồng hồ trong cùng 1 chu kỳ cập nhật
+    _appendChartPoint(
+      timestamp: ts,
+      temp: telemetry.temp,
+      hum: humidity.value,
+      gas: telemetry.gas,
+      smoke: telemetry.smoke,
+      co: telemetry.co,
+      statusClass: currentAiClass.value.toDouble(),
+    );
+    lastUpdatedAt.value = ts;
+
+    // Ghi nhận sự kiện mới vào nhật ký & lịch sử snapshot khi có ảnh mới hoặc đổi mức cảnh báo
+    final hasNewBytes = decodedBytes != null && decodedBytes.isNotEmpty;
+    final hasRealImg = hasNewBytes || resolvedSnapshotUrl != null;
+    final prevLevel = eventLogs.isNotEmpty ? eventLogs.first.level : -1;
+    if (isNewSnapshotUrl ||
+        hasNewBytes ||
+        prevLevel != currentAiClass.value ||
+        eventLogs.isEmpty) {
+      final snapId = 'snap_${ts.millisecondsSinceEpoch}';
+      if (isNewSnapshotUrl || hasNewBytes || currentAiClass.value > 0) {
+        _prependSnapshot(
+          SnapshotItem(
+            id: snapId,
+            timestamp: ts,
+            source: telemetry.yoloClass > 0 ? 'AI Vision' : 'Cảm biến nhiệt',
+            level: currentAiClass.value,
+            note: telemetry.decision.isNotEmpty
+                ? telemetry.decision
+                : statusDetailDescription,
+            snapshotUrl: resolvedSnapshotUrl,
+            snapshotBytes: decodedBytes,
+          ),
+        );
+      }
+
+      _prependEvent(
+        DashboardEventItem(
+          id: 'ev_${ts.millisecondsSinceEpoch}',
+          timestamp: ts,
+          title: _eventTitleForTelemetry(telemetry),
+          source: telemetry.yoloClass > 0 ? 'AI Vision' : 'Cảm biến trong nhà',
+          level: currentAiClass.value,
+          hasSnapshot: hasRealImg,
+          snapshotId: (hasRealImg || currentAiClass.value > 0) ? snapId : null,
+          snapshotUrl: resolvedSnapshotUrl,
+          snapshotBytes: decodedBytes,
+        ),
+      );
+    }
+  }
+
+  String _eventTitleForTelemetry(TelemetryModel t) {
+    if (t.decision.isNotEmpty) {
+      return t.decision;
+    }
+    if (t.yoloClass == 1) {
+      return 'AI Vision phát hiện lửa (${(t.yoloConf * 100).toStringAsFixed(0)}%)';
+    }
+    if (t.yoloClass == 2) {
+      return 'AI Vision phát hiện khói (${(t.yoloConf * 100).toStringAsFixed(0)}%)';
+    }
+    if (t.temp >= 40.0) {
+      return 'Nhiệt độ hiện tại ${formatDecimalVi(t.temp)} °C';
+    }
+    if (t.gas >= 200.0) {
+      return 'Khí Gas/Khói tăng ${t.gas.toStringAsFixed(0)} ppm';
+    }
+    return 'Tín hiệu môi trường ổn định';
+  }
+
+  void _prependEvent(DashboardEventItem item) {
+    eventLogs.insert(0, item);
+    if (eventLogs.length > 50) {
+      eventLogs.removeLast();
+    }
+  }
+
+  void _prependSnapshot(SnapshotItem item) {
+    snapshotHistory.insert(0, item);
+    if (snapshotHistory.length > 20) {
+      snapshotHistory.removeLast();
+    }
+  }
+
+  /// Ghi đồng bộ 1 điểm mới vào tất cả các chuỗi biểu đồ + `sampleTimestamps`
+  void _appendChartPoint({
+    required DateTime timestamp,
+    required double temp,
+    required double hum,
+    required double gas,
+    required double smoke,
+    required double co,
+    required double statusClass,
+  }) {
+    _timeCounter++;
+    _pushToFifo(tempChartData, temp);
+    _pushToFifo(humidityChartData, hum);
+    _pushToFifo(gasChartData, gas);
+    _pushToFifo(smokeChartData, smoke);
+    _pushToFifo(coChartData, co);
+    _pushToFifo(statusChartData, statusClass);
+    sampleTimestamps.add(timestamp);
+    if (sampleTimestamps.length > maxDataPoints) {
+      sampleTimestamps.removeAt(0);
+    }
+  }
+
+  /// Thuật toán FIFO: Giới hạn tối đa 60 điểm, xóa điểm cũ nhất khi đầy
+  void _pushToFifo(RxList<FlSpot> queue, double value) {
+    queue.add(FlSpot(_timeCounter, value));
+    if (queue.length > maxDataPoints) {
+      queue.removeAt(0);
+    }
+  }
+
+  void setFilter(MetricType type) => selectedMetric.value = type;
+  void setAiMode(AiSensitivityMode mode) => selectedAiMode.value = mode;
+
+  void toggleOrRefreshCamera() {
+    if (!isCameraRunning.value) {
+      isCameraRunning.value = true;
+    } else {
+      cameraRefreshCounter.value++;
+    }
+  }
+
+  void toggleCameraPower() {
+    isCameraRunning.value = !isCameraRunning.value;
+  }
+
+  Future<void> toggleSound() async {
+    final next = !FcmService.soundEnabled.value;
+    FcmService.soundEnabled.value = next;
+    if (!next) {
+      await FcmService.stopAlarm();
+    }
+  }
+
+  Future<void> testAlarm() async => FcmService.triggerAlarm();
+  Future<void> stopAlarm() async => FcmService.stopAlarm();
+
+  Future<void> updateServerHost(String newHost) async {
+    final normalized = AppSettingsStorage.normalizeBaseUrl(newHost);
+    AppConstants.customHost = normalized.isEmpty ? null : normalized;
+    AppSettingsStorage.saveBackendUrl(AppConstants.customHost);
+    serverHost.value = AppConstants.apiBaseUrl;
+    cameraRefreshCounter.value++;
+    await _signalRService?.reconnectWithNewUrl();
+    await _prefetchInitialTelemetry();
+  }
+
+  // ─── Formatters UTC+7 / Giờ địa phương ───────────────────────────
+  static DateTime _truncateToSecond(DateTime dt) {
+    final local = dt.toLocal();
+    return DateTime(
+      local.year,
+      local.month,
+      local.day,
+      local.hour,
+      local.minute,
+      local.second,
+    );
+  }
+
+  static String formatDecimalVi(double v, {int digits = 1}) {
+    return v.toStringAsFixed(digits).replaceAll('.', ',');
+  }
+
+  static String formatHms(DateTime dt) {
+    final local = dt.toLocal();
+    final h = local.hour.toString().padLeft(2, '0');
+    final m = local.minute.toString().padLeft(2, '0');
+    final s = local.second.toString().padLeft(2, '0');
+    return '$h:$m:$s';
+  }
+
+  static String formatHm(DateTime dt) {
+    final local = dt.toLocal();
+    final h = local.hour.toString().padLeft(2, '0');
+    final m = local.minute.toString().padLeft(2, '0');
+    return '$h:$m';
+  }
+
+  bool get _useSecondsOnAxis {
+    if (sampleTimestamps.length < 2) return true;
+    return sampleTimestamps.last
+            .difference(sampleTimestamps.first)
+            .inSeconds
+            .abs() <=
+        180;
+  }
+
+  /// Định dạng nhãn trục X: tự hiện `HH:mm:ss` khi cửa sổ <= 3 phút (nhịp 1s), `HH:mm` khi dài hơn
+  String formatAxisTime(DateTime dt) =>
+      _useSecondsOnAxis ? formatHms(dt) : formatHm(dt);
+
+  String get timeWindowRangeText {
+    if (sampleTimestamps.isEmpty) return '60 giây gần nhất · UTC+7';
+    final fmt = _useSecondsOnAxis ? formatHms : formatHm;
+    return '${fmt(sampleTimestamps.first)}–${fmt(sampleTimestamps.last)} · UTC+7';
+  }
+
+  String get chartWindowBadgeText {
+    if (sampleTimestamps.length < 2) return '60 giây gần nhất';
+    final spanSec = sampleTimestamps.last
+        .difference(sampleTimestamps.first)
+        .inSeconds
+        .abs();
+    if (spanSec < 120) {
+      return '${spanSec == 0 ? 1 : spanSec} giây gần nhất';
+    }
+    return '${(spanSec / 60).round()} phút gần nhất';
+  }
+
+  // ─── DỮ LIỆU MINH HỌA (Chỉ chạy khi người dùng bật công tắc Demo) ─
+  void _initMockData() {
+    final now = _truncateToSecond(DateTime.now());
+    lastUpdatedAt.value = now;
+
+    // 60 điểm liên tục (1 điểm/giây = 60 giây gần nhất) để cửa sổ X cố định ngay từ đầu
+    const int count = maxDataPoints;
+    final mockTemps = <double>[];
+    final mockHums = <double>[];
+    final mockGas = <double>[];
+    final mockStatus = <double>[];
+
+    for (int i = 0; i < count; i++) {
+      final double t = i / (count - 1); // 0.0 -> 1.0
+      final double wave = sin(i * 0.35);
+      final double wave2 = cos(i * 0.28);
+
+      final double temp =
+          (32.4 + (10.2 * t) + wave * 0.22).clamp(30.0, 44.0);
+      final double hum =
+          (66.0 - (8.0 * t) + wave2 * 0.35).clamp(50.0, 75.0);
+      final double gas =
+          (92.0 + (26.0 * t) + wave * 2.8 + wave2 * 1.4).clamp(80.0, 160.0);
+      final double st = temp >= 40.0 ? 1.0 : 0.0;
+
+      mockTemps.add(double.parse(temp.toStringAsFixed(2)));
+      mockHums.add(double.parse(hum.toStringAsFixed(1)));
+      mockGas.add(double.parse(gas.toStringAsFixed(1)));
+      mockStatus.add(st);
+    }
+    // Điểm cuối cùng giữ đúng giá trị hiển thị sắc nét
+    mockTemps[count - 1] = 42.6;
+    mockHums[count - 1] = 58.0;
+    mockGas[count - 1] = 118.0;
+    mockStatus[count - 1] = 1.0;
+
+    temperature.value = 42.6;
+    humidity.value = 58.0;
+    gasLevel.value = 118.0;
+    smokeLevel.value = 47.2;
+    coLevel.value = 12.4;
+    currentAiClass.value = 1;
+    currentClassLabel.value = 'Nhiệt cao (≥40°C)';
+    latestDecision.value = '42,6 °C trong nhà · vượt mốc 40 °C';
+    yoloClass.value = 0;
+    yoloClassLabel.value = 'Không phát hiện lửa';
+    yoloConf.value = 0.0;
+    bboxArea.value = 0.0;
+
+    _timeCounter = count.toDouble();
+    tempChartData.assignAll(
+      List.generate(count, (i) => FlSpot(i.toDouble(), mockTemps[i])),
+    );
+    humidityChartData.assignAll(
+      List.generate(count, (i) => FlSpot(i.toDouble(), mockHums[i])),
+    );
+    gasChartData.assignAll(
+      List.generate(count, (i) => FlSpot(i.toDouble(), mockGas[i])),
+    );
+    smokeChartData.assignAll(
+      List.generate(count, (i) => FlSpot(i.toDouble(), mockGas[i] * 0.4)),
+    );
+    coChartData.assignAll(
+      List.generate(count, (i) => FlSpot(i.toDouble(), 10.0 + i * 0.05)),
+    );
+    statusChartData.assignAll(
+      List.generate(count, (i) => FlSpot(i.toDouble(), mockStatus[i])),
+    );
+    sampleTimestamps.assignAll(
+      List.generate(
+        count,
+        (i) => now.subtract(Duration(seconds: count - 1 - i)),
+      ),
+    );
+
+    final tSnap1 = now.subtract(const Duration(minutes: 2, seconds: 22));
+    final tSnap2 = now.subtract(const Duration(minutes: 9, seconds: 49));
+    final tSnap3 = now.subtract(const Duration(minutes: 14, seconds: 10));
+
+    snapshotHistory.assignAll([
+      SnapshotItem(
+        id: 'mock_snap_1',
+        timestamp: tSnap1,
+        source: 'AI Vision',
+        level: 1,
+        note: 'Kiểm tra khung hình vùng giám sát (Nhiệt cao ≥40°C)',
+      ),
+      SnapshotItem(
+        id: 'mock_snap_2',
+        timestamp: tSnap2,
+        source: 'Cảm biến trong nhà',
+        level: 0,
+        note: 'Mốc kiểm tra định kỳ — Môi trường ổn định',
+      ),
+      SnapshotItem(
+        id: 'mock_snap_3',
+        timestamp: tSnap3,
+        source: 'AI Vision',
+        level: 2,
+        note: 'Cảnh báo sớm khí/khói (mốc minh họa)',
+      ),
+    ]);
+
+    eventLogs.assignAll([
+      DashboardEventItem(
+        id: 'mock_ev_1',
+        timestamp: now,
+        title: 'Nhiệt độ hiện tại 42,6 °C',
+        source: 'Cảm biến nhiệt',
+        level: 1,
+        hasSnapshot: false,
+      ),
+      DashboardEventItem(
+        id: 'mock_ev_2',
+        timestamp: tSnap1,
+        title: 'Kiểm tra khung hình vùng giám sát',
+        source: 'AI Vision',
+        level: 1,
+        hasSnapshot: true,
+        snapshotId: 'mock_snap_1',
+      ),
+      DashboardEventItem(
+        id: 'mock_ev_3',
+        timestamp: now.subtract(const Duration(minutes: 4, seconds: 7)),
+        title: 'Nhiệt độ chạm mốc 40 °C',
+        source: 'Cảm biến nhiệt',
+        level: 1,
+        hasSnapshot: false,
+      ),
+      DashboardEventItem(
+        id: 'mock_ev_4',
+        timestamp: tSnap2,
+        title: 'Tín hiệu môi trường ổn định',
+        source: 'Cảm biến trong nhà',
+        level: 0,
+        hasSnapshot: false, // T0 không có ảnh -> ẩn nút Xem ảnh
+      ),
+    ]);
+  }
+
+  /// Bộ đếm mô phỏng chuẩn ĐÚNG 1 giây/nhịp (khớp nhịp MQTT), tự căn chỉnh vào
+  /// đầu giây kế tiếp (+20ms safety margin) sau mỗi lần chạy để khử hoàn toàn timer drift
+  /// trên Flutter Web và đảm bảo đồng hồ tăng đều đặn :54 -> :55 -> :56 -> :57.
+  void _startMockDataTimer() {
+    _mockTimer?.cancel();
+    _mockTimer = null;
+    if (_isDisposed ||
+        !isMockMode.value ||
+        hasLiveSignal.value ||
+        isConnected.value) {
+      return;
+    }
+    _scheduleNextMockTick();
+  }
+
+  void _scheduleNextMockTick() {
+    _mockTimer?.cancel();
+    if (_isDisposed ||
+        !isMockMode.value ||
+        hasLiveSignal.value ||
+        isConnected.value) {
+      _mockTimer = null;
+      return;
+    }
+
+    final now = DateTime.now();
+    // Căn chỉnh vào mốc +20ms sau đầu giây kế tiếp -> tự bù trễ, không tích lũy drift
+    final int delayMs = (1000 - now.millisecond) + 20;
+    _mockTimer = Timer(Duration(milliseconds: delayMs), _onMockTick);
+  }
+
+  void _onMockTick() {
+    if (_isDisposed ||
+        !isMockMode.value ||
+        hasLiveSignal.value ||
+        isConnected.value) {
+      _stopMockDataTimer();
+      return;
+    }
+
+    final rawNow = DateTime.now();
+    final tickTime = _truncateToSecond(rawNow);
+
+    // Chống trường hợp trình duyệt đánh thức sớm vài ms (vẫn nằm trong cùng giây cũ)
+    if (!tickTime.isAfter(lastUpdatedAt.value)) {
+      final int retryMs = (1000 - rawNow.millisecond) + 25;
+      _mockTimer = Timer(Duration(milliseconds: retryMs), _onMockTick);
+      return;
+    }
+
+    // Dao động biên độ nhỏ liên tục kéo nhẹ về vùng trung tâm
+    final double nextTemp = (temperature.value +
+            (_random.nextDouble() - 0.5) * 0.22 +
+            (42.6 - temperature.value) * 0.10)
+        .clamp(41.2, 43.8);
+    final double nextHum = (humidity.value +
+            (_random.nextDouble() - 0.5) * 0.6 +
+            (58.0 - humidity.value) * 0.10)
+        .clamp(54.0, 62.0);
+    final double nextGas = (gasLevel.value +
+            (_random.nextDouble() - 0.5) * 3.0 +
+            (118.0 - gasLevel.value) * 0.10)
+        .clamp(108.0, 130.0);
+
+    // Cập nhật đồng bộ số liệu + mảng biểu đồ + đồng hồ trong cùng 1 chu kỳ
+    temperature.value = double.parse(nextTemp.toStringAsFixed(2));
+    humidity.value = double.parse(nextHum.toStringAsFixed(1));
+    gasLevel.value = double.parse(nextGas.toStringAsFixed(1));
+    currentAiClass.value = nextTemp >= 40.0 ? 1 : 0;
+
+    _appendChartPoint(
+      timestamp: tickTime,
+      temp: temperature.value,
+      hum: humidity.value,
+      gas: gasLevel.value,
+      smoke: gasLevel.value * 0.4,
+      co: 12.2 + (_random.nextDouble() - 0.5) * 0.4,
+      statusClass: currentAiClass.value.toDouble(),
+    );
+    lastUpdatedAt.value = tickTime;
+
+    _scheduleNextMockTick();
+  }
+}
