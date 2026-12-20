@@ -63,12 +63,7 @@ class StatusAndMetricsSection extends StatelessWidget {
               children: [
                 Text(
                   'Trạng thái hệ thống',
-                  style: AppTextStyles.sans(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w700,
-                    color: p.textPrimary,
-                    letterSpacing: -0.1,
-                  ),
+                  style: AppTextStyles.cardTitle(color: p.textPrimary),
                 ),
                 const SizedBox(width: 10),
                 if (hasData)
@@ -93,10 +88,11 @@ class StatusAndMetricsSection extends StatelessWidget {
                         ],
                         Text(
                           tier.badgeLabel,
-                          style: AppTextStyles.mono(
+                          style: AppTextStyles.sans(
                             fontSize: 10.5,
-                            fontWeight: FontWeight.w700,
+                            fontWeight: FontWeight.w600,
                             color: tier.textFor(p),
+                            tabularFigures: true,
                           ),
                         ),
                       ],
@@ -163,11 +159,7 @@ class StatusAndMetricsSection extends StatelessWidget {
                                 : 'Đang chờ tín hiệu từ Backend',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: AppTextStyles.sans(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w700,
-                              color: p.textPrimary,
-                            ),
+                            style: AppTextStyles.cardTitle(color: p.textPrimary),
                           ),
                           const SizedBox(height: 5),
                           ShimmerBox(
@@ -190,10 +182,11 @@ class StatusAndMetricsSection extends StatelessWidget {
                       ),
                       child: Text(
                         'STANDBY',
-                        style: AppTextStyles.mono(
+                        style: AppTextStyles.sans(
                           fontSize: 10,
-                          fontWeight: FontWeight.w700,
+                          fontWeight: FontWeight.w600,
                           color: p.textSecondary,
+                          letterSpacing: 0.6,
                         ),
                       ),
                     ),
@@ -235,11 +228,9 @@ class StatusAndMetricsSection extends StatelessWidget {
                             tier.bannerTitle,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: AppTextStyles.sans(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
+                            style: AppTextStyles.cardTitle(
                               color: p.textPrimary,
-                              letterSpacing: -0.2,
+                              fontSize: 15,
                             ),
                           ),
                           const SizedBox(height: 2),
@@ -247,9 +238,9 @@ class StatusAndMetricsSection extends StatelessWidget {
                             controller.statusDetailDescription,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: AppTextStyles.sans(
-                              fontSize: 12,
+                            style: AppTextStyles.subtitle(
                               color: p.textSecondary,
+                              fontSize: 12,
                             ),
                           ),
                         ],
@@ -299,7 +290,7 @@ class StatusAndMetricsSection extends StatelessWidget {
                               t.code,
                               style: AppTextStyles.mono(
                                 fontSize: 11,
-                                fontWeight: FontWeight.w700,
+                                fontWeight: FontWeight.w600,
                                 color: isActive ? t.textFor(p) : p.textMuted,
                               ),
                             ),
@@ -320,8 +311,9 @@ class StatusAndMetricsSection extends StatelessWidget {
                           style: AppTextStyles.sans(
                             fontSize: 11,
                             fontWeight:
-                                isActive ? FontWeight.w700 : FontWeight.w500,
+                                isActive ? FontWeight.w600 : FontWeight.w500,
                             color: isActive ? p.textPrimary : p.textSecondary,
+                            height: 1.3,
                           ),
                         ),
                         Text(
@@ -330,7 +322,9 @@ class StatusAndMetricsSection extends StatelessWidget {
                           overflow: TextOverflow.ellipsis,
                           style: AppTextStyles.sans(
                             fontSize: 9.5,
+                            fontWeight: FontWeight.w400,
                             color: isActive ? t.textFor(p) : p.textMuted,
+                            height: 1.35,
                           ),
                         ),
                       ],
@@ -597,10 +591,9 @@ class _ExecutiveMetricGaugeCard extends StatelessWidget {
                   title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: AppTextStyles.sans(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
+                  style: AppTextStyles.cardTitle(
                     color: p.textSecondary,
+                    fontSize: 12.5,
                   ),
                 ),
               ),
@@ -630,7 +623,7 @@ class _ExecutiveMetricGaugeCard extends StatelessWidget {
                         'Đang tăng nhanh',
                         style: AppTextStyles.sans(
                           fontSize: 9.5,
-                          fontWeight: FontWeight.w700,
+                          fontWeight: FontWeight.w600,
                           color:
                               p.isDark ? rapidColor : const Color(0xFFB45309),
                         ),
@@ -689,22 +682,19 @@ class _ExecutiveMetricGaugeCard extends StatelessWidget {
                                 formatValue(animatedVal),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: AppTextStyles.mono(
-                                  fontSize: 27,
-                                  fontWeight: FontWeight.w700,
+                                style: AppTextStyles.metricValue(
                                   color: p.textPrimary,
-                                  height: 1.0,
-                                  letterSpacing: -0.8,
+                                  fontSize: 27,
                                 ),
                               ),
                             ),
                             const SizedBox(width: 5),
                             Text(
                               unitText,
-                              style: AppTextStyles.mono(
-                                fontSize: 12.5,
-                                fontWeight: FontWeight.w500,
+                              style: AppTextStyles.metricUnit(
                                 color: p.textSecondary,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w400,
                               ),
                             ),
                           ],
@@ -716,11 +706,12 @@ class _ExecutiveMetricGaugeCard extends StatelessWidget {
                           velocityText!,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: AppTextStyles.mono(
+                          style: AppTextStyles.numeric(
                             fontSize: 10.5,
                             fontWeight: isRapidRise
-                                ? FontWeight.w700
-                                : FontWeight.w600,
+                                ? FontWeight.w600
+                                : FontWeight.w500,
+                            height: 1.3,
                             color: isRapidRise
                                 ? (p.isDark
                                     ? rapidColor
@@ -741,8 +732,9 @@ class _ExecutiveMetricGaugeCard extends StatelessWidget {
                         style: AppTextStyles.sans(
                           fontSize: 11,
                           fontWeight:
-                              statusHighlight ? FontWeight.w700 : FontWeight.w500,
+                              statusHighlight ? FontWeight.w600 : FontWeight.w400,
                           color: statusHighlight ? accentColor : p.textSecondary,
+                          height: 1.35,
                         ),
                       ),
                       const SizedBox(height: 2),
@@ -750,10 +742,11 @@ class _ExecutiveMetricGaugeCard extends StatelessWidget {
                         minMaxText,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: AppTextStyles.mono(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w500,
+                        style: AppTextStyles.numeric(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w400,
                           color: p.textMuted,
+                          height: 1.4,
                         ),
                       ),
                     ],
@@ -842,10 +835,9 @@ class _ExecutiveAiVisionCard extends StatelessWidget {
                   'AI Vision',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: AppTextStyles.sans(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
+                  style: AppTextStyles.cardTitle(
                     color: p.textSecondary,
+                    fontSize: 12.5,
                   ),
                 ),
               ),
@@ -887,11 +879,11 @@ class _ExecutiveAiVisionCard extends StatelessWidget {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: AppTextStyles.sans(
-                          fontSize: 16.5,
-                          fontWeight: FontWeight.w700,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
                           color: isAlert ? accentColor : p.textPrimary,
-                          height: 1.18,
-                          letterSpacing: -0.25,
+                          height: 1.25,
+                          letterSpacing: -0.2,
                         ),
                       ),
                       const SizedBox(height: 7),
@@ -919,9 +911,11 @@ class _ExecutiveAiVisionCard extends StatelessWidget {
                               style: AppTextStyles.sans(
                                 fontSize: 11,
                                 fontWeight: isAlert
-                                    ? FontWeight.w700
-                                    : FontWeight.w500,
+                                    ? FontWeight.w600
+                                    : FontWeight.w400,
                                 color: isAlert ? accentColor : p.textSecondary,
+                                height: 1.4,
+                                tabularFigures: true,
                               ),
                             ),
                           ),

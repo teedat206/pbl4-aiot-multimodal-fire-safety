@@ -89,10 +89,10 @@ class _SnapshotHistoryViewState extends State<SnapshotHistoryView> {
               ),
               Text(
                 'Tối đa ${DashboardController.maxEventHistory} mốc · UTC+7',
-                style: AppTextStyles.mono(
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w500,
+                style: AppTextStyles.subtitle(
+                  fontSize: 11,
                   color: p.textMuted,
+                  tabularFigures: true,
                 ),
               ),
             ],
@@ -167,11 +167,7 @@ class _SnapshotHistoryViewState extends State<SnapshotHistoryView> {
             children: [
               Text(
                 'Khung hình hiện trường',
-                style: AppTextStyles.sans(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w700,
-                  color: p.textPrimary,
-                ),
+                style: AppTextStyles.cardTitle(color: p.textPrimary),
               ),
               const Spacer(),
               if (current != null && tier != null)
@@ -183,12 +179,27 @@ class _SnapshotHistoryViewState extends State<SnapshotHistoryView> {
                     borderRadius: BorderRadius.circular(6),
                     border: Border.all(color: tier.borderFor(p)),
                   ),
-                  child: Text(
-                    '${DashboardController.formatHms(current.timestamp)} · ${tier.badgeLabel}',
-                    style: AppTextStyles.mono(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w700,
-                      color: tier.textFor(p),
+                  child: Text.rich(
+                    TextSpan(
+                      children: [
+                        TextSpan(
+                          text:
+                              DashboardController.formatHms(current.timestamp),
+                          style: AppTextStyles.mono(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                            color: tier.textFor(p),
+                          ),
+                        ),
+                        TextSpan(
+                          text: ' · ${tier.badgeLabel}',
+                          style: AppTextStyles.sans(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                            color: tier.textFor(p),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -237,12 +248,33 @@ class _SnapshotHistoryViewState extends State<SnapshotHistoryView> {
                           ),
                         ),
                         const SizedBox(height: 2),
-                        Text(
-                          'Nguồn: ${current.source} · Thời gian: ${DashboardController.formatHms(current.timestamp)} UTC+7',
-                          style: AppTextStyles.mono(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w500,
-                            color: p.textSecondary,
+                        Text.rich(
+                          TextSpan(
+                            children: [
+                              TextSpan(
+                                text: 'Nguồn: ${current.source} · Thời gian: ',
+                                style: AppTextStyles.subtitle(
+                                  fontSize: 10.5,
+                                  color: p.textSecondary,
+                                ),
+                              ),
+                              TextSpan(
+                                text: DashboardController.formatHms(
+                                    current.timestamp),
+                                style: AppTextStyles.mono(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w500,
+                                  color: p.textPrimary,
+                                ),
+                              ),
+                              TextSpan(
+                                text: ' UTC+7',
+                                style: AppTextStyles.subtitle(
+                                  fontSize: 10.5,
+                                  color: p.textSecondary,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ],
@@ -275,17 +307,14 @@ class _SnapshotHistoryViewState extends State<SnapshotHistoryView> {
             children: [
               Text(
                 'Mốc thời gian',
-                style: AppTextStyles.sans(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w700,
-                  color: p.textPrimary,
-                ),
+                style: AppTextStyles.cardTitle(color: p.textPrimary),
               ),
               const Spacer(),
               Text(
                 '${items.length} ảnh',
-                style: AppTextStyles.mono(
+                style: AppTextStyles.numeric(
                   fontSize: 11,
+                  fontWeight: FontWeight.w500,
                   color: p.textSecondary,
                 ),
               ),
@@ -498,7 +527,7 @@ class _TimelineItemTileState extends State<_TimelineItemTile> {
                     DashboardController.formatHms(widget.item.timestamp),
                     style: AppTextStyles.mono(
                       fontSize: 11,
-                      fontWeight: FontWeight.w700,
+                      fontWeight: FontWeight.w600,
                       color: p.textPrimary,
                     ),
                   ),
@@ -515,7 +544,7 @@ class _TimelineItemTileState extends State<_TimelineItemTile> {
                       tier.code,
                       style: AppTextStyles.mono(
                         fontSize: 9.5,
-                        fontWeight: FontWeight.w700,
+                        fontWeight: FontWeight.w600,
                         color: tier.textFor(p),
                       ),
                     ),

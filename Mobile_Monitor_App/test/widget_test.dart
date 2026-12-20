@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:pbl4_app/app/services/signalr_service.dart';
 import 'package:pbl4_app/core/services/app_settings_storage.dart';
 import 'package:pbl4_app/core/theme/app_theme.dart';
@@ -9,6 +10,9 @@ import 'package:pbl4_app/modules/dashboard/controllers/dashboard_controller.dart
 import 'package:pbl4_app/modules/dashboard/views/dashboard_view.dart';
 
 void main() {
+  setUpAll(() {
+    GoogleFonts.config.allowRuntimeFetching = false;
+  });
   testWidgets(
       'DashboardView renders Sleek Dark Executive layout, Sidebar & Settings tabs',
       (WidgetTester tester) async {

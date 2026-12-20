@@ -157,10 +157,9 @@ class _ZoneRadarCardState extends State<ZoneRadarCard>
                         'Sơ đồ vùng giám sát',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: AppTextStyles.sans(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
+                        style: AppTextStyles.cardTitle(
                           color: p.textPrimary,
+                          fontSize: 13,
                         ),
                       ),
                     ),
@@ -169,7 +168,7 @@ class _ZoneRadarCardState extends State<ZoneRadarCard>
                       'FOV 80°',
                       style: AppTextStyles.mono(
                         fontSize: 10,
-                        fontWeight: FontWeight.w600,
+                        fontWeight: FontWeight.w500,
                         color: p.textMuted,
                       ),
                     ),
@@ -202,7 +201,7 @@ class _ZoneRadarCardState extends State<ZoneRadarCard>
                             : 'AI LOCK',
                         style: AppTextStyles.mono(
                           fontSize: 9.5,
-                          fontWeight: FontWeight.w700,
+                          fontWeight: FontWeight.w600,
                           color: p.isDark
                               ? const Color(0xFFFCA5A5)
                               : const Color(0xFFDC2626),
@@ -224,10 +223,11 @@ class _ZoneRadarCardState extends State<ZoneRadarCard>
                   ),
                   child: Text(
                     hasData ? '${tier.code} · ${tier.shortName}' : 'STANDBY',
-                    style: AppTextStyles.mono(
-                      fontSize: 9.5,
-                      fontWeight: FontWeight.w700,
+                    style: AppTextStyles.sans(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
                       color: hasData ? tier.textFor(p) : p.textMuted,
+                      tabularFigures: true,
                     ),
                   ),
                 ),
@@ -313,12 +313,12 @@ class _LegendDot extends StatelessWidget {
           style: mono
               ? AppTextStyles.mono(
                   fontSize: 9.5,
-                  fontWeight: FontWeight.w600,
+                  fontWeight: FontWeight.w500,
                   color: p.textSecondary,
                 )
               : AppTextStyles.sans(
                   fontSize: 10,
-                  fontWeight: FontWeight.w500,
+                  fontWeight: FontWeight.w400,
                   color: p.textSecondary,
                 ),
         ),
@@ -646,14 +646,15 @@ class _ZoneRadarPainter extends CustomPainter {
         ..strokeWidth = 1.0,
     );
 
-    // Blueprint room labels
+    // Blueprint room labels (ZONE-A1 dùng JetBrains Mono, chữ tiếng Việt dùng Be Vietnam Pro)
     _drawLabel(
       canvas,
-      'ZONE-A1 · PHÒNG GIÁM SÁT',
+      'ZONE-A1',
       Offset(room.right - 6, room.top + 6),
       alignRight: true,
       color: palette.textMuted.withValues(alpha: 0.78),
       fontSize: 8.5,
+      mono: true,
     );
     _drawLabel(
       canvas,
@@ -661,6 +662,7 @@ class _ZoneRadarPainter extends CustomPainter {
       Offset(doorLeft + doorWidth * 0.5 - 8, room.bottom + 2),
       color: palette.textMuted.withValues(alpha: 0.75),
       fontSize: 8.0,
+      mono: false,
     );
 
     // 7. Node esp32-s3-001 marker with breathing halo
@@ -706,17 +708,24 @@ class _ZoneRadarPainter extends CustomPainter {
     required Color color,
     double fontSize = 8.5,
     bool alignRight = false,
+    bool mono = false,
   }) {
     final tp = TextPainter(
       text: TextSpan(
         text: text,
-        style: TextStyle(
-          fontFamily: 'monospace',
-          fontSize: fontSize,
-          fontWeight: FontWeight.w600,
-          color: color,
-          letterSpacing: 0.4,
-        ),
+        style: mono
+            ? AppTextStyles.mono(
+                fontSize: fontSize,
+                fontWeight: FontWeight.w500,
+                color: color,
+                letterSpacing: 0.4,
+              )
+            : AppTextStyles.sans(
+                fontSize: fontSize,
+                fontWeight: FontWeight.w500,
+                color: color,
+                letterSpacing: 0.3,
+              ),
       ),
       textDirection: TextDirection.ltr,
     )..layout();
@@ -736,10 +745,9 @@ class _ZoneRadarPainter extends CustomPainter {
     final tp = TextPainter(
       text: TextSpan(
         text: text,
-        style: TextStyle(
-          fontFamily: 'monospace',
+        style: AppTextStyles.mono(
           fontSize: 8.5,
-          fontWeight: FontWeight.w700,
+          fontWeight: FontWeight.w600,
           color: fg,
           letterSpacing: 0.2,
         ),

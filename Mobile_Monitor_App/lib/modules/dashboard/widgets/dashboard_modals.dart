@@ -164,16 +164,14 @@ class DashboardModals {
                         children: [
                           Text(
                             title,
-                            style: AppTextStyles.sans(
-                              fontSize: 16.5,
-                              fontWeight: FontWeight.w800,
+                            style: AppTextStyles.modalTitle(
                               color: p.textPrimary,
-                              letterSpacing: -0.2,
+                              fontSize: 16.5,
                             ),
                           ),
                           Text(
                             subtitle,
-                            style: AppTextStyles.sans(
+                            style: AppTextStyles.subtitle(
                               fontSize: 12,
                               color: p.textSecondary,
                             ),
@@ -219,20 +217,18 @@ class DashboardModals {
                             children: [
                               Text(
                                 valueText,
-                                style: AppTextStyles.mono(
-                                  fontSize: 30,
-                                  fontWeight: FontWeight.w800,
+                                style: AppTextStyles.metricValue(
                                   color: p.textPrimary,
-                                  letterSpacing: -0.6,
+                                  fontSize: 30,
                                 ),
                               ),
                               const SizedBox(width: 6),
                               Text(
                                 unitText,
-                                style: AppTextStyles.mono(
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w600,
+                                style: AppTextStyles.metricUnit(
                                   color: p.textSecondary,
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w400,
                                 ),
                               ),
                             ],
@@ -277,8 +273,9 @@ class DashboardModals {
                           statusPillText,
                           style: AppTextStyles.sans(
                             fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
+                            fontWeight: FontWeight.w600,
                             color: statusPillColor,
+                            tabularFigures: true,
                           ),
                         ),
                       ),
@@ -292,20 +289,25 @@ class DashboardModals {
                   children: [
                     Text(
                       'Cửa sổ dữ liệu gần nhất',
-                      style: AppTextStyles.sans(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
+                      style: AppTextStyles.cardTitle(
                         color: p.textPrimary,
+                        fontSize: 12.5,
                       ),
                     ),
                     const Spacer(),
                     Text(
                       controller.timeWindowRangeText,
-                      style: AppTextStyles.mono(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w500,
-                        color: p.textSecondary,
-                      ),
+                      style: timestamps.isEmpty
+                          ? AppTextStyles.subtitle(
+                              fontSize: 11,
+                              color: p.textSecondary,
+                              tabularFigures: true,
+                            )
+                          : AppTextStyles.mono(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w500,
+                              color: p.textSecondary,
+                            ),
                     ),
                   ],
                 ),
@@ -379,10 +381,10 @@ class DashboardModals {
                                 children: [
                                   TextSpan(
                                     text: '$valFormatted $unitText',
-                                    style: AppTextStyles.mono(
+                                    style: AppTextStyles.numeric(
                                       color: Colors.white,
                                       fontSize: 12.5,
-                                      fontWeight: FontWeight.w700,
+                                      fontWeight: FontWeight.w600,
                                     ),
                                   ),
                                 ],
@@ -411,10 +413,11 @@ class DashboardModals {
                                 alignment: Alignment.topRight,
                                 padding: const EdgeInsets.only(
                                     right: 6, bottom: 3),
-                                style: AppTextStyles.mono(
+                                style: AppTextStyles.sans(
                                   fontSize: 10,
-                                  fontWeight: FontWeight.w700,
+                                  fontWeight: FontWeight.w600,
                                   color: thresholdColor,
+                                  tabularFigures: true,
                                 ),
                                 labelResolver: (_) => activeThresholdLegend,
                               ),
@@ -429,9 +432,9 @@ class DashboardModals {
                               reservedSize: 40,
                               getTitlesWidget: (v, _) => Text(
                                 '${v.toInt()}',
-                                style: AppTextStyles.mono(
+                                style: AppTextStyles.numeric(
                                   fontSize: 10,
-                                  fontWeight: FontWeight.w500,
+                                  fontWeight: FontWeight.w400,
                                   color: p.textMuted,
                                 ),
                               ),
@@ -519,12 +522,32 @@ class DashboardModals {
                 Row(
                   children: [
                     Expanded(
-                      child: Text(
-                        'Cập nhật $updatedLabel · UTC+7',
-                        style: AppTextStyles.mono(
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w500,
-                          color: p.textSecondary,
+                      child: Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(
+                              text: 'Cập nhật ',
+                              style: AppTextStyles.subtitle(
+                                fontSize: 11.5,
+                                color: p.textSecondary,
+                              ),
+                            ),
+                            TextSpan(
+                              text: updatedLabel,
+                              style: AppTextStyles.mono(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w500,
+                                color: p.textPrimary,
+                              ),
+                            ),
+                            TextSpan(
+                              text: ' · UTC+7',
+                              style: AppTextStyles.subtitle(
+                                fontSize: 11.5,
+                                color: p.textSecondary,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -612,10 +635,9 @@ class DashboardModals {
                       title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: AppTextStyles.sans(
-                        fontSize: 14.5,
-                        fontWeight: FontWeight.w700,
+                      style: AppTextStyles.modalTitle(
                         color: p.textPrimary,
+                        fontSize: 14.5,
                       ),
                     ),
                   ),
@@ -734,15 +756,14 @@ class DashboardModals {
                       children: [
                         Text(
                           'Phím tắt bàn phím',
-                          style: AppTextStyles.sans(
-                            fontSize: 15.5,
-                            fontWeight: FontWeight.w800,
+                          style: AppTextStyles.modalTitle(
                             color: p.textPrimary,
+                            fontSize: 15.5,
                           ),
                         ),
                         Text(
                           'Điều khiển nhanh khi thuyết trình & giám sát',
-                          style: AppTextStyles.sans(
+                          style: AppTextStyles.subtitle(
                             fontSize: 11.5,
                             color: p.textSecondary,
                           ),
@@ -780,7 +801,7 @@ class DashboardModals {
                           keyLabel,
                           style: AppTextStyles.mono(
                             fontSize: 11,
-                            fontWeight: FontWeight.w700,
+                            fontWeight: FontWeight.w600,
                             color: p.textPrimary,
                           ),
                         ),
@@ -844,9 +865,9 @@ class DashboardModals {
         const SizedBox(height: 2),
         Text(
           value,
-          style: AppTextStyles.mono(
+          style: AppTextStyles.numeric(
             fontSize: 12.5,
-            fontWeight: FontWeight.w700,
+            fontWeight: FontWeight.w600,
             color: p.textPrimary,
           ),
         ),
@@ -945,11 +966,7 @@ class _QuickSnapshotDialogState extends State<_QuickSnapshotDialog> {
                   Expanded(
                     child: Text(
                       'Xem nhanh ảnh Snapshot',
-                      style: AppTextStyles.sans(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
-                        color: p.textPrimary,
-                      ),
+                      style: AppTextStyles.modalTitle(color: p.textPrimary),
                     ),
                   ),
                   if (current != null && tier != null)
@@ -961,12 +978,27 @@ class _QuickSnapshotDialogState extends State<_QuickSnapshotDialog> {
                         borderRadius: BorderRadius.circular(6),
                         border: Border.all(color: tier.borderFor(p)),
                       ),
-                      child: Text(
-                        '${DashboardController.formatHms(current.timestamp)} · ${tier.badgeLabel}',
-                        style: AppTextStyles.mono(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w700,
-                          color: tier.textFor(p),
+                      child: Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(
+                              text: DashboardController.formatHms(
+                                  current.timestamp),
+                              style: AppTextStyles.mono(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                                color: tier.textFor(p),
+                              ),
+                            ),
+                            TextSpan(
+                              text: ' · ${tier.badgeLabel}',
+                              style: AppTextStyles.sans(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                                color: tier.textFor(p),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -1330,18 +1362,37 @@ class _IncidentEvidenceDialog extends StatelessWidget {
                         children: [
                           Text(
                             'Bối cảnh sự cố · ${tier.badgeLabel}',
-                            style: AppTextStyles.sans(
-                              fontSize: 15.5,
-                              fontWeight: FontWeight.w800,
+                            style: AppTextStyles.modalTitle(
                               color: p.textPrimary,
+                              fontSize: 15.5,
                             ),
                           ),
-                          Text(
-                            'Thời điểm $timeStr · UTC+7',
-                            style: AppTextStyles.mono(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w500,
-                              color: p.textSecondary,
+                          Text.rich(
+                            TextSpan(
+                              children: [
+                                TextSpan(
+                                  text: 'Thời điểm ',
+                                  style: AppTextStyles.subtitle(
+                                    fontSize: 11,
+                                    color: p.textSecondary,
+                                  ),
+                                ),
+                                TextSpan(
+                                  text: timeStr,
+                                  style: AppTextStyles.mono(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w500,
+                                    color: p.textSecondary,
+                                  ),
+                                ),
+                                TextSpan(
+                                  text: ' · UTC+7',
+                                  style: AppTextStyles.subtitle(
+                                    fontSize: 11,
+                                    color: p.textSecondary,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ],
@@ -1434,15 +1485,17 @@ class _IncidentEvidenceDialog extends StatelessWidget {
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: monoValue
-                ? AppTextStyles.mono(
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.w700,
+                ? AppTextStyles.numeric(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
                     color: p.textPrimary,
+                    height: 1.2,
                   )
                 : AppTextStyles.sans(
                     fontSize: 12.5,
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w600,
                     color: color,
+                    height: 1.3,
                   ),
           ),
         ],

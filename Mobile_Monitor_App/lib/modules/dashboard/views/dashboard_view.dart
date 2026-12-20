@@ -260,9 +260,9 @@ class _DashboardViewState extends State<DashboardView> {
                           ),
                           child: Text(
                             toastMsg,
-                            style: AppTextStyles.mono(
+                            style: AppTextStyles.sans(
                               fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
+                              fontWeight: FontWeight.w500,
                               color: Colors.white,
                             ),
                           ),
@@ -453,7 +453,7 @@ class _DashboardViewState extends State<DashboardView> {
                                   overflow: TextOverflow.ellipsis,
                                   style: AppTextStyles.mono(
                                     fontSize: 11,
-                                    fontWeight: FontWeight.w700,
+                                    fontWeight: FontWeight.w600,
                                     color: p.textPrimary,
                                   ),
                                 ),
@@ -461,7 +461,7 @@ class _DashboardViewState extends State<DashboardView> {
                                   online
                                       ? 'Online · UTC+7'
                                       : (demo ? 'Demo Mode' : 'Standby'),
-                                  style: AppTextStyles.sans(
+                                  style: AppTextStyles.subtitle(
                                     fontSize: 10,
                                     color: p.textMuted,
                                   ),
@@ -525,21 +525,29 @@ class _DashboardViewState extends State<DashboardView> {
                       _pageTitle(tab),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: AppTextStyles.sans(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                        color: p.textPrimary,
-                        letterSpacing: -0.25,
-                      ),
+                      style: AppTextStyles.pageTitle(color: p.textPrimary),
                     ),
                   ),
                   const SizedBox(width: 12),
-                  Text(
-                    'Cập nhật ${controller.lastUpdatedText}',
-                    style: AppTextStyles.mono(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w500,
-                      color: p.textMuted,
+                  Text.rich(
+                    TextSpan(
+                      children: [
+                        TextSpan(
+                          text: 'Cập nhật ',
+                          style: AppTextStyles.subtitle(
+                            fontSize: 11,
+                            color: p.textMuted,
+                          ),
+                        ),
+                        TextSpan(
+                          text: controller.lastUpdatedText,
+                          style: AppTextStyles.mono(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w500,
+                            color: p.textSecondary,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],
@@ -578,9 +586,9 @@ class _DashboardViewState extends State<DashboardView> {
                         const SizedBox(width: 6),
                         Text(
                           statusLabel,
-                          style: AppTextStyles.mono(
+                          style: AppTextStyles.sans(
                             fontSize: 11,
-                            fontWeight: FontWeight.w700,
+                            fontWeight: FontWeight.w600,
                             color: statusColor,
                           ),
                         ),
@@ -986,7 +994,7 @@ class _SidebarNavItemState extends State<_SidebarNavItem> {
                       ),
                       child: Text(
                         widget.badgeText!,
-                        style: AppTextStyles.mono(
+                        style: AppTextStyles.numeric(
                           fontSize: 10,
                           fontWeight: FontWeight.w600,
                           color: p.textSecondary,

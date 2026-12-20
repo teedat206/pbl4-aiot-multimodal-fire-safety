@@ -215,10 +215,10 @@ class CombinedChartCard extends StatelessWidget {
                         ),
                         TextSpan(
                           text: meta.formatter(rawVal),
-                          style: AppTextStyles.mono(
+                          style: AppTextStyles.numeric(
                             color: Colors.white,
                             fontSize: 10.5,
-                            fontWeight: FontWeight.w700,
+                            fontWeight: FontWeight.w600,
                             height: 1.25,
                           ),
                         ),
@@ -245,9 +245,9 @@ class CombinedChartCard extends StatelessWidget {
                   reservedSize: 30,
                   getTitlesWidget: (v, _) => Text(
                     '${v.toInt()}',
-                    style: AppTextStyles.mono(
+                    style: AppTextStyles.numeric(
                       fontSize: 9.5,
-                      fontWeight: FontWeight.w500,
+                      fontWeight: FontWeight.w400,
                       color: p.textMuted,
                     ),
                   ),
@@ -301,12 +301,30 @@ class CombinedChartCard extends StatelessWidget {
                       ? DashboardController.formatHms(timestamps[idx])
                       : '--:--:--';
                   return LineTooltipItem(
-                    '$timeStr · ${tier.code} ${tier.shortName}',
+                    '$timeStr · ',
                     AppTextStyles.mono(
-                      color: Colors.white,
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w600,
+                      color: const Color(0xFF9CA3AF),
+                      fontSize: 10,
+                      fontWeight: FontWeight.w500,
                     ),
+                    children: [
+                      TextSpan(
+                        text: '${tier.code} ',
+                        style: AppTextStyles.mono(
+                          color: Colors.white,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      TextSpan(
+                        text: tier.shortName,
+                        style: AppTextStyles.sans(
+                          color: Colors.white,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
                   );
                 }).toList(),
               ),
@@ -423,21 +441,17 @@ class CombinedChartCard extends StatelessWidget {
                     children: [
                       Text(
                         'Biểu đồ tổng hợp',
-                        style: AppTextStyles.sans(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
-                          color: p.textPrimary,
-                          letterSpacing: -0.1,
-                        ),
+                        style: AppTextStyles.cardTitle(color: p.textPrimary),
                       ),
                       const SizedBox(height: 1),
                       Text(
                         'Chuẩn hóa % dải đo · 0–60 °C · 0–100% RH · 0–${gasScaleMax.toInt()} ppm',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: AppTextStyles.sans(
+                        style: AppTextStyles.subtitle(
                           fontSize: 11,
                           color: p.textSecondary,
+                          tabularFigures: true,
                         ),
                       ),
                     ],
@@ -457,9 +471,9 @@ class CombinedChartCard extends StatelessWidget {
                     ),
                     child: Text(
                       'TẠM DỪNG',
-                      style: AppTextStyles.mono(
+                      style: AppTextStyles.sans(
                         fontSize: 9.5,
-                        fontWeight: FontWeight.w700,
+                        fontWeight: FontWeight.w600,
                         color: p.isDark
                             ? AppColors.tier1Heat
                             : const Color(0xFFB45309),
@@ -470,10 +484,10 @@ class CombinedChartCard extends StatelessWidget {
                 ],
                 Text(
                   controller.displayedChartWindowBadgeText,
-                  style: AppTextStyles.mono(
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w500,
+                  style: AppTextStyles.subtitle(
+                    fontSize: 11,
                     color: p.textMuted,
+                    tabularFigures: true,
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -675,7 +689,7 @@ class _IncidentMarkerRail extends StatelessWidget {
               top: 4,
               child: Text(
                 'SỰ CỐ',
-                style: AppTextStyles.mono(
+                style: AppTextStyles.sans(
                   fontSize: 8.5,
                   fontWeight: FontWeight.w600,
                   color: p.textMuted,
@@ -799,7 +813,7 @@ class _IncidentMarkerPinState extends State<_IncidentMarkerPin> {
                   widget.code,
                   style: AppTextStyles.mono(
                     fontSize: 9,
-                    fontWeight: FontWeight.w800,
+                    fontWeight: FontWeight.w600,
                     color: _hovered
                         ? Colors.white
                         : (p.isDark ? widget.color : const Color(0xFF0F172A)),
@@ -947,21 +961,17 @@ class _AlertLogsPanelState extends State<AlertLogsPanel> {
                     children: [
                       Text(
                         'Nhật ký cảnh báo',
-                        style: AppTextStyles.sans(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
-                          color: p.textPrimary,
-                          letterSpacing: -0.1,
-                        ),
+                        style: AppTextStyles.cardTitle(color: p.textPrimary),
                       ),
                       const SizedBox(height: 1),
                       Text(
                         'Đồng bộ thời gian thực · tối đa ${DashboardController.maxEventHistory} sự kiện',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: AppTextStyles.sans(
+                        style: AppTextStyles.subtitle(
                           fontSize: 11,
                           color: p.textSecondary,
+                          tabularFigures: true,
                         ),
                       ),
                     ],
@@ -978,9 +988,9 @@ class _AlertLogsPanelState extends State<AlertLogsPanel> {
                   ),
                   child: Text(
                     '${logs.length}',
-                    style: AppTextStyles.mono(
+                    style: AppTextStyles.numeric(
                       fontSize: 11,
-                      fontWeight: FontWeight.w700,
+                      fontWeight: FontWeight.w600,
                       color: p.textPrimary,
                     ),
                   ),
@@ -993,9 +1003,8 @@ class _AlertLogsPanelState extends State<AlertLogsPanel> {
                 Expanded(
                   child: Text(
                     'Mới nhất ở trên · UTC+7',
-                    style: AppTextStyles.mono(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w500,
+                    style: AppTextStyles.subtitle(
+                      fontSize: 10.5,
                       color: p.textMuted,
                     ),
                   ),
@@ -1119,7 +1128,7 @@ class _AlertLogTileState extends State<_AlertLogTile>
                   DashboardController.formatHms(ev.timestamp),
                   style: AppTextStyles.mono(
                     fontSize: 10.5,
-                    fontWeight: FontWeight.w600,
+                    fontWeight: FontWeight.w500,
                     color: p.textSecondary,
                   ),
                 ),
@@ -1139,10 +1148,11 @@ class _AlertLogTileState extends State<_AlertLogTile>
                         tier.badgeLabel,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: AppTextStyles.mono(
+                        style: AppTextStyles.sans(
                           fontSize: 9.5,
-                          fontWeight: FontWeight.w700,
+                          fontWeight: FontWeight.w600,
                           color: tier.textFor(p),
+                          tabularFigures: true,
                         ),
                       ),
                     ),
@@ -1169,9 +1179,9 @@ class _AlertLogTileState extends State<_AlertLogTile>
               overflow: TextOverflow.ellipsis,
               style: AppTextStyles.sans(
                 fontSize: 12,
-                fontWeight: FontWeight.w600,
+                fontWeight: FontWeight.w500,
                 color: p.textPrimary,
-                height: 1.3,
+                height: 1.35,
               ),
             ),
             const SizedBox(height: 2),
@@ -1179,7 +1189,7 @@ class _AlertLogTileState extends State<_AlertLogTile>
               ev.source,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: AppTextStyles.sans(
+              style: AppTextStyles.subtitle(
                 fontSize: 10.5,
                 color: p.textMuted,
               ),

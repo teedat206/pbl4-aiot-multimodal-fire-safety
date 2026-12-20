@@ -169,10 +169,11 @@ class _SettingsViewState extends State<SettingsView> {
                             : 'Chưa kết nối · ${ctrl.hostDisplayLabel}'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: AppTextStyles.mono(
+                    style: AppTextStyles.sans(
                       fontSize: 11.5,
-                      fontWeight: FontWeight.w600,
+                      fontWeight: FontWeight.w500,
                       color: online ? AppColors.tier0Safe : p.textPrimary,
+                      tabularFigures: true,
                     ),
                   ),
                 ),
@@ -340,12 +341,13 @@ class _SettingsViewState extends State<SettingsView> {
                   Expanded(
                     child: Text(
                       healthMsg,
-                      style: AppTextStyles.mono(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
+                      style: AppTextStyles.sans(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
                         color: healthOk == true
                             ? AppColors.tier0Safe
                             : AppColors.tier3Danger,
+                        tabularFigures: true,
                       ),
                     ),
                   ),
@@ -592,7 +594,7 @@ class _SettingsViewState extends State<SettingsView> {
                 child: Text(
                   '${(vol * 100).round()}%',
                   textAlign: TextAlign.right,
-                  style: AppTextStyles.mono(
+                  style: AppTextStyles.numeric(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w600,
                     color: p.textPrimary,
@@ -681,9 +683,9 @@ class _SettingsViewState extends State<SettingsView> {
                           ),
                           child: Text(
                             permLabel,
-                            style: AppTextStyles.mono(
-                              fontSize: 9.5,
-                              fontWeight: FontWeight.w700,
+                            style: AppTextStyles.sans(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w600,
                               color: permColor,
                             ),
                           ),
@@ -757,10 +759,9 @@ class _SettingsViewState extends State<SettingsView> {
               children: [
                 Text(
                   'Ngưỡng đồng bộ từ Backend (Read-only)',
-                  style: AppTextStyles.sans(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w700,
+                  style: AppTextStyles.cardTitle(
                     color: p.textPrimary,
+                    fontSize: 12,
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -810,9 +811,19 @@ class _SettingsViewState extends State<SettingsView> {
               children: [
                 _kvRow(context, 'Dự án', 'PBL4 Fire Safety Monitor'),
                 const SizedBox(height: 7),
-                _kvRow(context, 'Mã thiết bị', ctrl.deviceId.value),
+                _kvRow(
+                  context,
+                  'Mã thiết bị',
+                  ctrl.deviceId.value,
+                  isTechnical: true,
+                ),
                 const SizedBox(height: 7),
-                _kvRow(context, 'SignalR Hub', AppConstants.signalrHubPath),
+                _kvRow(
+                  context,
+                  'SignalR Hub',
+                  AppConstants.signalrHubPath,
+                  isTechnical: true,
+                ),
                 const SizedBox(height: 7),
                 _kvRow(context, 'Múi giờ hiển thị', 'UTC+7 (Giờ Việt Nam)'),
               ],
@@ -872,15 +883,14 @@ class _SettingsViewState extends State<SettingsView> {
             children: [
               Text(
                 title,
-                style: AppTextStyles.sans(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
+                style: AppTextStyles.cardTitle(
                   color: p.textPrimary,
+                  fontSize: 14,
                 ),
               ),
               Text(
                 subtitle,
-                style: AppTextStyles.sans(
+                style: AppTextStyles.subtitle(
                   fontSize: 11.5,
                   color: p.textSecondary,
                 ),
@@ -892,23 +902,37 @@ class _SettingsViewState extends State<SettingsView> {
     );
   }
 
-  Widget _kvRow(BuildContext context, String label, String value) {
+  Widget _kvRow(
+    BuildContext context,
+    String label,
+    String value, {
+    bool isTechnical = false,
+  }) {
     final p = context.palette;
     return Row(
       children: [
         Expanded(
           child: Text(
             label,
-            style: AppTextStyles.sans(fontSize: 11.5, color: p.textSecondary),
+            style: AppTextStyles.subtitle(
+              fontSize: 11.5,
+              color: p.textSecondary,
+            ),
           ),
         ),
         Text(
           value,
-          style: AppTextStyles.mono(
-            fontSize: 11.5,
-            fontWeight: FontWeight.w600,
-            color: p.textPrimary,
-          ),
+          style: isTechnical
+              ? AppTextStyles.mono(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w500,
+                  color: p.textPrimary,
+                )
+              : AppTextStyles.numeric(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: p.textPrimary,
+                ),
         ),
       ],
     );
@@ -1036,7 +1060,7 @@ class _ThemeOptionCardState extends State<_ThemeOptionCard> {
                       widget.label,
                       style: AppTextStyles.sans(
                         fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
+                        fontWeight: FontWeight.w600,
                         color: p.textPrimary,
                       ),
                     ),
@@ -1044,7 +1068,7 @@ class _ThemeOptionCardState extends State<_ThemeOptionCard> {
                       widget.subtitle,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: AppTextStyles.sans(
+                      style: AppTextStyles.subtitle(
                         fontSize: 10.5,
                         color: p.textSecondary,
                       ),

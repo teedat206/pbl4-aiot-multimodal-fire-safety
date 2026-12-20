@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
+import '../../theme/app_typography.dart';
 
 /// Semantic & Accent constants — chỉ dùng màu rực ở trạng thái, ngưỡng & chuỗi dữ liệu
 class AppColors {
@@ -32,43 +32,93 @@ class AppRadius {
   static const double modal = 16.0;
 }
 
+/// Wrapper gọn trỏ về [AppTypography] (Be Vietnam Pro + JetBrains Mono).
 class AppTextStyles {
-  static const List<FontFeature> tabular = [FontFeature.tabularFigures()];
+  static const List<FontFeature> tabular = AppTypography.tabular;
 
-  /// Monospace cho toàn bộ số liệu đo (°C, %, ppm, Conf %), timestamp, T0–T4, mã thiết bị
+  /// CHỈ dùng cho timestamp/đồng hồ, mã thiết bị, nhãn kỹ thuật Zone Radar, URL/endpoint & mã T0–T4 độc lập.
   static TextStyle mono({
-    double fontSize = 13,
-    FontWeight fontWeight = FontWeight.w600,
+    double fontSize = 11.5,
+    FontWeight fontWeight = FontWeight.w500,
     Color? color,
     double? height,
     double? letterSpacing,
-  }) {
-    return GoogleFonts.jetBrainsMono(
-      fontSize: fontSize,
-      fontWeight: fontWeight,
-      color: color,
-      height: height,
-      letterSpacing: letterSpacing,
-      fontFeatures: tabular,
-    );
-  }
+  }) =>
+      AppTypography.mono(
+        fontSize: fontSize,
+        fontWeight: fontWeight,
+        color: color,
+        height: height,
+        letterSpacing: letterSpacing,
+      );
 
-  /// Inter sans-serif cho tiếng Việt & nhãn điều hướng
+  /// `Be Vietnam Pro` cho tiếng Việt, tiêu đề, nhãn, trạng thái & badge.
   static TextStyle sans({
     double fontSize = 13,
     FontWeight fontWeight = FontWeight.w500,
     Color? color,
     double? height,
     double? letterSpacing,
-  }) {
-    return GoogleFonts.inter(
-      fontSize: fontSize,
-      fontWeight: fontWeight,
-      color: color,
-      height: height,
-      letterSpacing: letterSpacing,
-    );
-  }
+    bool tabularFigures = false,
+  }) =>
+      AppTypography.sans(
+        fontSize: fontSize,
+        fontWeight: fontWeight,
+        color: color,
+        height: height,
+        letterSpacing: letterSpacing,
+        tabularFigures: tabularFigures,
+      );
+
+  /// `Be Vietnam Pro` + `tabularFigures` cho số đo lớn, Arc Gauge, Min/Max, Rate-of-Rise, số đếm.
+  static TextStyle numeric({
+    double fontSize = 13,
+    FontWeight fontWeight = FontWeight.w600,
+    Color? color,
+    double? height,
+    double? letterSpacing,
+  }) =>
+      AppTypography.numeric(
+        fontSize: fontSize,
+        fontWeight: fontWeight,
+        color: color,
+        height: height,
+        letterSpacing: letterSpacing,
+      );
+
+  static TextStyle pageTitle({Color? color, double fontSize = 16}) =>
+      AppTypography.pageTitle(color: color, fontSize: fontSize);
+
+  static TextStyle cardTitle({Color? color, double fontSize = 13.5}) =>
+      AppTypography.cardTitle(color: color, fontSize: fontSize);
+
+  static TextStyle modalTitle({Color? color, double fontSize = 16}) =>
+      AppTypography.modalTitle(color: color, fontSize: fontSize);
+
+  static TextStyle subtitle({
+    Color? color,
+    double fontSize = 11.5,
+    bool tabularFigures = false,
+  }) =>
+      AppTypography.subtitle(
+        color: color,
+        fontSize: fontSize,
+        tabularFigures: tabularFigures,
+      );
+
+  static TextStyle metricValue({Color? color, double fontSize = 27}) =>
+      AppTypography.metricValue(color: color, fontSize: fontSize);
+
+  static TextStyle metricUnit({
+    Color? color,
+    double fontSize = 12.5,
+    FontWeight fontWeight = FontWeight.w400,
+  }) =>
+      AppTypography.metricUnit(
+        color: color,
+        fontSize: fontSize,
+        fontWeight: fontWeight,
+      );
 }
 
 /// Bộ token màu đầy đủ cho Sleek Dark Executive (mặc định) và Clean Light Mode.
@@ -469,9 +519,9 @@ class AppTheme {
         outline: p.border,
       ),
       extensions: const [AppPalette.dark],
-      textTheme: GoogleFonts.interTextTheme(base.textTheme).apply(
-        bodyColor: p.textPrimary,
-        displayColor: p.textPrimary,
+      textTheme: AppTypography.buildTextTheme(
+        base.textTheme,
+        textColor: p.textPrimary,
       ),
       scrollbarTheme: ScrollbarThemeData(
         thumbColor: WidgetStateProperty.all(const Color(0x38FFFFFF)),
@@ -485,7 +535,7 @@ class AppTheme {
           borderRadius: BorderRadius.circular(8),
           border: Border.all(color: p.tooltipBorder),
         ),
-        textStyle: GoogleFonts.inter(
+        textStyle: AppTypography.sans(
           fontSize: 11.5,
           color: p.textPrimary,
           fontWeight: FontWeight.w500,
@@ -506,9 +556,9 @@ class AppTheme {
         outline: p.border,
       ),
       extensions: const [AppPalette.light],
-      textTheme: GoogleFonts.interTextTheme(base.textTheme).apply(
-        bodyColor: p.textPrimary,
-        displayColor: p.textPrimary,
+      textTheme: AppTypography.buildTextTheme(
+        base.textTheme,
+        textColor: p.textPrimary,
       ),
       scrollbarTheme: ScrollbarThemeData(
         thumbColor: WidgetStateProperty.all(const Color(0xFFCBD5E1)),
@@ -522,7 +572,7 @@ class AppTheme {
           borderRadius: BorderRadius.circular(8),
           border: Border.all(color: p.tooltipBorder),
         ),
-        textStyle: GoogleFonts.inter(
+        textStyle: AppTypography.sans(
           fontSize: 11.5,
           color: Colors.white,
           fontWeight: FontWeight.w500,
