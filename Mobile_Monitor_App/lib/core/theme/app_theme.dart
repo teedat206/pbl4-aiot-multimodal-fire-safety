@@ -1,38 +1,28 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+/// Semantic & Accent constants — chỉ dùng màu rực ở trạng thái, ngưỡng & chuỗi dữ liệu
 class AppColors {
-  // Enterprise Light Control Room Surface Palette (Vercel / Linear / Datadog Light)
-  static const Color pageBackground = Color(0xFFF8FAFC);
-  static const Color cardBackground = Color(0xFFFFFFFF);
-  static const Color subtleSurface = Color(0xFFF1F5F9);
-  static const Color hoverSurface = Color(0xFFF8FAFC);
-  static const Color border = Color(0xFFE2E8F0);
-  static const Color borderStrong = Color(0xFFCBD5E1);
-  static const Color divider = Color(0xFFF1F5F9);
-  static const Color tooltipBg = Color(0xFF0F172A);
+  // Semantic Fire Safety Tiers (T0–T4)
+  static const Color tier0Safe = Color(0xFF10B981);
+  static const Color tier1Heat = Color(0xFFF59E0B);
+  static const Color tier2Early = Color(0xFFF97316);
+  static const Color tier3Danger = Color(0xFFEF4444);
+  static const Color tier4Alarm = Color(0xFFDC2626);
 
-  // Typography
-  static const Color textPrimary = Color(0xFF0F172A);
-  static const Color textSecondary = Color(0xFF64748B);
-  static const Color textMuted = Color(0xFF94A3B8);
+  // Executive Accent & Chart Series Colors
+  static const Color primaryBlue = Color(0xFF3B82F6);
+  static const Color primaryBlueHover = Color(0xFF2563EB);
+  static const Color tempColor = Color(0xFFF97316);
+  static const Color humidityColor = Color(0xFF38BDF8);
+  static const Color gasColor = Color(0xFF14B8A6);
+  static const Color statusSeriesColor = Color(0xFFF59E0B);
 
-  // Accent / Series Colors
-  static const Color primaryBlue = Color(0xFF2563EB);
-  static const Color primaryBlueHover = Color(0xFF1D4ED8);
-  static const Color tempColor = Color(0xFFC2410C);
-  static const Color humidityColor = Color(0xFF2563EB);
-  static const Color gasColor = Color(0xFF0F766E);
-  static const Color riskColor = Color(0xFF7C3AED);
-  static const Color statusSeriesColor = Color(0xFFA16207);
-
-  // Connection Indicators
+  // Status Dots
   static const Color onlineDot = Color(0xFF10B981);
-  static const Color onlineText = Color(0xFF15803D);
-  static const Color onlineBg = Color(0xFFECFDF5);
-  static const Color waitingDot = Color(0xFFD97706);
-  static const Color waitingText = Color(0xFF475569);
-  static const Color waitingBg = Color(0xFFF8FAFC);
+  static const Color onlineText = Color(0xFF10B981);
+  static const Color waitingDot = Color(0xFFF59E0B);
+  static const Color offlineDot = Color(0xFFEF4444);
 }
 
 class AppRadius {
@@ -42,61 +32,316 @@ class AppRadius {
   static const double modal = 16.0;
 }
 
-class AppShadows {
-  /// 2-layer soft elevation shadow (opacity 3–5%) for Enterprise cards
-  static const List<BoxShadow> card = [
-    BoxShadow(
-      color: Color(0x0A0F172A), // ~4%
-      blurRadius: 12,
-      offset: Offset(0, 2),
-    ),
-    BoxShadow(
-      color: Color(0x070F172A), // ~3%
-      blurRadius: 20,
-      offset: Offset(0, 6),
-    ),
-  ];
-
-  /// Slightly lifted shadow on card hover
-  static const List<BoxShadow> cardHover = [
-    BoxShadow(
-      color: Color(0x120F172A), // ~7%
-      blurRadius: 16,
-      offset: Offset(0, 4),
-    ),
-    BoxShadow(
-      color: Color(0x0A0F172A), // ~4%
-      blurRadius: 26,
-      offset: Offset(0, 10),
-    ),
-  ];
-
-  /// Subtle micro shadow for interactive buttons on hover
-  static const List<BoxShadow> buttonHover = [
-    BoxShadow(
-      color: Color(0x0F0F172A),
-      blurRadius: 8,
-      offset: Offset(0, 2),
-    ),
-  ];
-
-  /// Deep crisp elevation for frosted dialogs
-  static const List<BoxShadow> modal = [
-    BoxShadow(
-      color: Color(0x240F172A),
-      blurRadius: 40,
-      offset: Offset(0, 20),
-    ),
-    BoxShadow(
-      color: Color(0x120F172A),
-      blurRadius: 12,
-      offset: Offset(0, 4),
-    ),
-  ];
-}
-
 class AppTextStyles {
   static const List<FontFeature> tabular = [FontFeature.tabularFigures()];
+
+  /// Monospace cho toàn bộ số liệu đo (°C, %, ppm, Conf %), timestamp, T0–T4, mã thiết bị
+  static TextStyle mono({
+    double fontSize = 13,
+    FontWeight fontWeight = FontWeight.w600,
+    Color? color,
+    double? height,
+    double? letterSpacing,
+  }) {
+    return GoogleFonts.jetBrainsMono(
+      fontSize: fontSize,
+      fontWeight: fontWeight,
+      color: color,
+      height: height,
+      letterSpacing: letterSpacing,
+      fontFeatures: tabular,
+    );
+  }
+
+  /// Inter sans-serif cho tiếng Việt & nhãn điều hướng
+  static TextStyle sans({
+    double fontSize = 13,
+    FontWeight fontWeight = FontWeight.w500,
+    Color? color,
+    double? height,
+    double? letterSpacing,
+  }) {
+    return GoogleFonts.inter(
+      fontSize: fontSize,
+      fontWeight: fontWeight,
+      color: color,
+      height: height,
+      letterSpacing: letterSpacing,
+    );
+  }
+}
+
+/// Bộ token màu đầy đủ cho Sleek Dark Executive (mặc định) và Clean Light Mode.
+class AppPalette extends ThemeExtension<AppPalette> {
+  final bool isDark;
+  final Color pageBg;
+  final Color sidebarBg;
+  final Color surfaceBg;
+  final Color cardGradientStart;
+  final Color cardGradientEnd;
+  final Color subtleSurface;
+  final Color hoverSurface;
+  final Color border;
+  final Color borderHover;
+  final Color divider;
+  final Color textPrimary;
+  final Color textSecondary;
+  final Color textMuted;
+  final Color tooltipBg;
+  final Color tooltipBorder;
+  final Color chartGrid;
+  final Color arcTrack;
+  final Color shimmerBase;
+  final Color shimmerHighlight;
+  final Color modalScrim;
+  final Color accent;
+  final Color navActiveBg;
+
+  const AppPalette({
+    required this.isDark,
+    required this.pageBg,
+    required this.sidebarBg,
+    required this.surfaceBg,
+    required this.cardGradientStart,
+    required this.cardGradientEnd,
+    required this.subtleSurface,
+    required this.hoverSurface,
+    required this.border,
+    required this.borderHover,
+    required this.divider,
+    required this.textPrimary,
+    required this.textSecondary,
+    required this.textMuted,
+    required this.tooltipBg,
+    required this.tooltipBorder,
+    required this.chartGrid,
+    required this.arcTrack,
+    required this.shimmerBase,
+    required this.shimmerHighlight,
+    required this.modalScrim,
+    required this.accent,
+    required this.navActiveBg,
+  });
+
+  /// Dark Mode (Mặc định) — Sleek Dark Executive + Glowing Edge, đảm bảo WCAG máy chiếu
+  static const AppPalette dark = AppPalette(
+    isDark: true,
+    pageBg: Color(0xFF0E1015),
+    sidebarBg: Color(0xFF151821),
+    surfaceBg: Color(0xFF151821),
+    cardGradientStart: Color(0xFF1C202B),
+    cardGradientEnd: Color(0xFF171A23),
+    subtleSurface: Color(0xFF1E2330),
+    hoverSurface: Color(0xFF232938),
+    border: Color(0x12FFFFFF),       // rgba(255,255,255,0.07)
+    borderHover: Color(0x29FFFFFF),  // rgba(255,255,255,0.16)
+    divider: Color(0x10FFFFFF),
+    textPrimary: Color(0xFFF3F4F6),
+    textSecondary: Color(0xFF9CA3AF),
+    textMuted: Color(0xFF6B7280),
+    tooltipBg: Color(0xFF0A0C12),
+    tooltipBorder: Color(0x2BFFFFFF),
+    chartGrid: Color(0x14FFFFFF),
+    arcTrack: Color(0x1AFFFFFF),
+    shimmerBase: Color(0xFF1E222E),
+    shimmerHighlight: Color(0xFF2B3143),
+    modalScrim: Color(0xB806080D),
+    accent: Color(0xFF3B82F6),
+    navActiveBg: Color(0xFF1F2433),
+  );
+
+  /// Light Mode — Sạch, sắc nét, đồng bộ cấu trúc Executive
+  static const AppPalette light = AppPalette(
+    isDark: false,
+    pageBg: Color(0xFFF4F6F9),
+    sidebarBg: Color(0xFFFFFFFF),
+    surfaceBg: Color(0xFFFFFFFF),
+    cardGradientStart: Color(0xFFFFFFFF),
+    cardGradientEnd: Color(0xFFFAFBFD),
+    subtleSurface: Color(0xFFF1F5F9),
+    hoverSurface: Color(0xFFF8FAFC),
+    border: Color(0xFFE2E8F0),
+    borderHover: Color(0xFFCBD5E1),
+    divider: Color(0xFFEDF2F7),
+    textPrimary: Color(0xFF0F172A),
+    textSecondary: Color(0xFF64748B),
+    textMuted: Color(0xFF94A3B8),
+    tooltipBg: Color(0xFF0F172A),
+    tooltipBorder: Color(0xFF334155),
+    chartGrid: Color(0xFFE2E8F0),
+    arcTrack: Color(0xFFE2E8F0),
+    shimmerBase: Color(0xFFE9EEF5),
+    shimmerHighlight: Color(0xFFF8FAFC),
+    modalScrim: Color(0x700F172A),
+    accent: Color(0xFF2563EB),
+    navActiveBg: Color(0xFFF1F5F9),
+  );
+
+  LinearGradient get cardGradient => LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [cardGradientStart, cardGradientEnd],
+      );
+
+  List<BoxShadow> get cardShadow => isDark
+      ? const [
+          BoxShadow(
+            color: Color(0x45000000),
+            blurRadius: 18,
+            offset: Offset(0, 6),
+          ),
+        ]
+      : const [
+          BoxShadow(
+            color: Color(0x0A0F172A),
+            blurRadius: 12,
+            offset: Offset(0, 2),
+          ),
+          BoxShadow(
+            color: Color(0x060F172A),
+            blurRadius: 20,
+            offset: Offset(0, 6),
+          ),
+        ];
+
+  List<BoxShadow> get cardHoverShadow => isDark
+      ? const [
+          BoxShadow(
+            color: Color(0x60000000),
+            blurRadius: 24,
+            offset: Offset(0, 10),
+          ),
+        ]
+      : const [
+          BoxShadow(
+            color: Color(0x120F172A),
+            blurRadius: 16,
+            offset: Offset(0, 4),
+          ),
+          BoxShadow(
+            color: Color(0x090F172A),
+            blurRadius: 26,
+            offset: Offset(0, 10),
+          ),
+        ];
+
+  List<BoxShadow> glowingEdgeShadow(Color color, {double intensity = 1.0}) => [
+        BoxShadow(
+          color: color.withValues(alpha: (isDark ? 0.24 : 0.16) * intensity),
+          blurRadius: isDark ? 18 : 14,
+          spreadRadius: 0,
+        ),
+        ...cardShadow,
+      ];
+
+  List<BoxShadow> get modalShadow => isDark
+      ? const [
+          BoxShadow(
+            color: Color(0x88000000),
+            blurRadius: 44,
+            offset: Offset(0, 20),
+          ),
+        ]
+      : const [
+          BoxShadow(
+            color: Color(0x240F172A),
+            blurRadius: 40,
+            offset: Offset(0, 20),
+          ),
+        ];
+
+  static AppPalette of(BuildContext context) {
+    return Theme.of(context).extension<AppPalette>() ?? AppPalette.dark;
+  }
+
+  @override
+  AppPalette copyWith({
+    bool? isDark,
+    Color? pageBg,
+    Color? sidebarBg,
+    Color? surfaceBg,
+    Color? cardGradientStart,
+    Color? cardGradientEnd,
+    Color? subtleSurface,
+    Color? hoverSurface,
+    Color? border,
+    Color? borderHover,
+    Color? divider,
+    Color? textPrimary,
+    Color? textSecondary,
+    Color? textMuted,
+    Color? tooltipBg,
+    Color? tooltipBorder,
+    Color? chartGrid,
+    Color? arcTrack,
+    Color? shimmerBase,
+    Color? shimmerHighlight,
+    Color? modalScrim,
+    Color? accent,
+    Color? navActiveBg,
+  }) {
+    return AppPalette(
+      isDark: isDark ?? this.isDark,
+      pageBg: pageBg ?? this.pageBg,
+      sidebarBg: sidebarBg ?? this.sidebarBg,
+      surfaceBg: surfaceBg ?? this.surfaceBg,
+      cardGradientStart: cardGradientStart ?? this.cardGradientStart,
+      cardGradientEnd: cardGradientEnd ?? this.cardGradientEnd,
+      subtleSurface: subtleSurface ?? this.subtleSurface,
+      hoverSurface: hoverSurface ?? this.hoverSurface,
+      border: border ?? this.border,
+      borderHover: borderHover ?? this.borderHover,
+      divider: divider ?? this.divider,
+      textPrimary: textPrimary ?? this.textPrimary,
+      textSecondary: textSecondary ?? this.textSecondary,
+      textMuted: textMuted ?? this.textMuted,
+      tooltipBg: tooltipBg ?? this.tooltipBg,
+      tooltipBorder: tooltipBorder ?? this.tooltipBorder,
+      chartGrid: chartGrid ?? this.chartGrid,
+      arcTrack: arcTrack ?? this.arcTrack,
+      shimmerBase: shimmerBase ?? this.shimmerBase,
+      shimmerHighlight: shimmerHighlight ?? this.shimmerHighlight,
+      modalScrim: modalScrim ?? this.modalScrim,
+      accent: accent ?? this.accent,
+      navActiveBg: navActiveBg ?? this.navActiveBg,
+    );
+  }
+
+  @override
+  AppPalette lerp(ThemeExtension<AppPalette>? other, double t) {
+    if (other is! AppPalette) return this;
+    return AppPalette(
+      isDark: t < 0.5 ? isDark : other.isDark,
+      pageBg: Color.lerp(pageBg, other.pageBg, t)!,
+      sidebarBg: Color.lerp(sidebarBg, other.sidebarBg, t)!,
+      surfaceBg: Color.lerp(surfaceBg, other.surfaceBg, t)!,
+      cardGradientStart:
+          Color.lerp(cardGradientStart, other.cardGradientStart, t)!,
+      cardGradientEnd: Color.lerp(cardGradientEnd, other.cardGradientEnd, t)!,
+      subtleSurface: Color.lerp(subtleSurface, other.subtleSurface, t)!,
+      hoverSurface: Color.lerp(hoverSurface, other.hoverSurface, t)!,
+      border: Color.lerp(border, other.border, t)!,
+      borderHover: Color.lerp(borderHover, other.borderHover, t)!,
+      divider: Color.lerp(divider, other.divider, t)!,
+      textPrimary: Color.lerp(textPrimary, other.textPrimary, t)!,
+      textSecondary: Color.lerp(textSecondary, other.textSecondary, t)!,
+      textMuted: Color.lerp(textMuted, other.textMuted, t)!,
+      tooltipBg: Color.lerp(tooltipBg, other.tooltipBg, t)!,
+      tooltipBorder: Color.lerp(tooltipBorder, other.tooltipBorder, t)!,
+      chartGrid: Color.lerp(chartGrid, other.chartGrid, t)!,
+      arcTrack: Color.lerp(arcTrack, other.arcTrack, t)!,
+      shimmerBase: Color.lerp(shimmerBase, other.shimmerBase, t)!,
+      shimmerHighlight:
+          Color.lerp(shimmerHighlight, other.shimmerHighlight, t)!,
+      modalScrim: Color.lerp(modalScrim, other.modalScrim, t)!,
+      accent: Color.lerp(accent, other.accent, t)!,
+      navActiveBg: Color.lerp(navActiveBg, other.navActiveBg, t)!,
+    );
+  }
+}
+
+extension AppPaletteContext on BuildContext {
+  AppPalette get palette => AppPalette.of(this);
 }
 
 class RiskTierInfo {
@@ -106,10 +351,10 @@ class RiskTierInfo {
   final String shortDesc;
   final String bannerTitle;
   final String badgeLabel;
-  final Color textColor;
   final Color accentColor;
-  final Color bgColor;
-  final Color borderColor;
+  final Color lightTextColor;
+  final Color lightBgColor;
+  final Color lightBorderColor;
   final IconData icon;
 
   const RiskTierInfo({
@@ -119,12 +364,23 @@ class RiskTierInfo {
     required this.shortDesc,
     required this.bannerTitle,
     required this.badgeLabel,
-    required this.textColor,
     required this.accentColor,
-    required this.bgColor,
-    required this.borderColor,
+    required this.lightTextColor,
+    required this.lightBgColor,
+    required this.lightBorderColor,
     required this.icon,
   });
+
+  Color textFor(AppPalette p) => p.isDark ? accentColor : lightTextColor;
+
+  Color bgFor(AppPalette p) =>
+      p.isDark ? accentColor.withValues(alpha: 0.12) : lightBgColor;
+
+  Color borderFor(AppPalette p) =>
+      p.isDark ? accentColor.withValues(alpha: 0.42) : lightBorderColor;
+
+  Color subtleTintFor(AppPalette p) =>
+      p.isDark ? accentColor.withValues(alpha: 0.08) : lightBgColor;
 
   static const List<RiskTierInfo> allTiers = [
     RiskTierInfo(
@@ -134,10 +390,10 @@ class RiskTierInfo {
       shortDesc: 'Ổn định',
       bannerTitle: 'Môi trường an toàn',
       badgeLabel: 'T0 · An toàn',
-      textColor: Color(0xFF15803D),
-      accentColor: Color(0xFF16A34A),
-      bgColor: Color(0xFFF0FDF4),
-      borderColor: Color(0xFF86EFAC),
+      accentColor: AppColors.tier0Safe,
+      lightTextColor: Color(0xFF047857),
+      lightBgColor: Color(0xFFECFDF5),
+      lightBorderColor: Color(0xFF6EE7B7),
       icon: Icons.verified_user_outlined,
     ),
     RiskTierInfo(
@@ -147,10 +403,10 @@ class RiskTierInfo {
       shortDesc: 'Tăng cao',
       bannerTitle: 'Nhiệt cao bất thường',
       badgeLabel: 'T1 · Nhiệt cao',
-      textColor: Color(0xFFB45309),
-      accentColor: Color(0xFFD97706),
-      bgColor: Color(0xFFFFFBEB),
-      borderColor: Color(0xFFFCD34D),
+      accentColor: AppColors.tier1Heat,
+      lightTextColor: Color(0xFFB45309),
+      lightBgColor: Color(0xFFFFFBEB),
+      lightBorderColor: Color(0xFFFCD34D),
       icon: Icons.warning_amber_rounded,
     ),
     RiskTierInfo(
@@ -160,10 +416,10 @@ class RiskTierInfo {
       shortDesc: 'Khí/khói',
       bannerTitle: 'Cảnh báo sớm khí/khói',
       badgeLabel: 'T2 · Cảnh báo sớm',
-      textColor: Color(0xFFC2410C),
-      accentColor: Color(0xFFEA580C),
-      bgColor: Color(0xFFFFF7ED),
-      borderColor: Color(0xFFFDBA74),
+      accentColor: AppColors.tier2Early,
+      lightTextColor: Color(0xFFC2410C),
+      lightBgColor: Color(0xFFFFF7ED),
+      lightBorderColor: Color(0xFFFDBA74),
       icon: Icons.cloud_outlined,
     ),
     RiskTierInfo(
@@ -173,10 +429,10 @@ class RiskTierInfo {
       shortDesc: 'Vượt ngưỡng',
       bannerTitle: 'Nguy hiểm — Vượt ngưỡng',
       badgeLabel: 'T3 · Nguy hiểm',
-      textColor: Color(0xFFDC2626),
-      accentColor: Color(0xFFEF4444),
-      bgColor: Color(0xFFFEF2F2),
-      borderColor: Color(0xFFFCA5A5),
+      accentColor: AppColors.tier3Danger,
+      lightTextColor: Color(0xFFDC2626),
+      lightBgColor: Color(0xFFFEF2F2),
+      lightBorderColor: Color(0xFFFCA5A5),
       icon: Icons.error_outline_rounded,
     ),
     RiskTierInfo(
@@ -186,10 +442,10 @@ class RiskTierInfo {
       shortDesc: 'Lửa/khói',
       bannerTitle: 'Báo động cháy khẩn cấp!',
       badgeLabel: 'T4 · Báo động cháy',
-      textColor: Color(0xFF991B1B),
-      accentColor: Color(0xFFDC2626),
-      bgColor: Color(0xFFFEE2E2),
-      borderColor: Color(0xFFEF4444),
+      accentColor: AppColors.tier4Alarm,
+      lightTextColor: Color(0xFF991B1B),
+      lightBgColor: Color(0xFFFEE2E2),
+      lightBorderColor: Color(0xFFEF4444),
       icon: Icons.local_fire_department_rounded,
     ),
   ];
@@ -201,33 +457,77 @@ class RiskTierInfo {
 }
 
 class AppTheme {
+  static ThemeData get darkTheme {
+    final base = ThemeData.dark(useMaterial3: true);
+    const p = AppPalette.dark;
+    return base.copyWith(
+      scaffoldBackgroundColor: p.pageBg,
+      colorScheme: ColorScheme.dark(
+        primary: p.accent,
+        surface: p.surfaceBg,
+        onSurface: p.textPrimary,
+        outline: p.border,
+      ),
+      extensions: const [AppPalette.dark],
+      textTheme: GoogleFonts.interTextTheme(base.textTheme).apply(
+        bodyColor: p.textPrimary,
+        displayColor: p.textPrimary,
+      ),
+      scrollbarTheme: ScrollbarThemeData(
+        thumbColor: WidgetStateProperty.all(const Color(0x38FFFFFF)),
+        radius: const Radius.circular(6),
+        thickness: WidgetStateProperty.all(5),
+      ),
+      dividerColor: p.divider,
+      tooltipTheme: TooltipThemeData(
+        decoration: BoxDecoration(
+          color: p.tooltipBg,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: p.tooltipBorder),
+        ),
+        textStyle: GoogleFonts.inter(
+          fontSize: 11.5,
+          color: p.textPrimary,
+          fontWeight: FontWeight.w500,
+        ),
+      ),
+    );
+  }
+
   static ThemeData get lightTheme {
     final base = ThemeData.light(useMaterial3: true);
+    const p = AppPalette.light;
     return base.copyWith(
-      scaffoldBackgroundColor: AppColors.pageBackground,
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: AppColors.primaryBlue,
-        brightness: Brightness.light,
-        surface: AppColors.cardBackground,
+      scaffoldBackgroundColor: p.pageBg,
+      colorScheme: ColorScheme.light(
+        primary: p.accent,
+        surface: p.surfaceBg,
+        onSurface: p.textPrimary,
+        outline: p.border,
       ),
+      extensions: const [AppPalette.light],
       textTheme: GoogleFonts.interTextTheme(base.textTheme).apply(
-        bodyColor: AppColors.textPrimary,
-        displayColor: AppColors.textPrimary,
+        bodyColor: p.textPrimary,
+        displayColor: p.textPrimary,
       ),
       scrollbarTheme: ScrollbarThemeData(
         thumbColor: WidgetStateProperty.all(const Color(0xFFCBD5E1)),
         radius: const Radius.circular(6),
         thickness: WidgetStateProperty.all(5),
       ),
-      cardTheme: CardThemeData(
-        color: AppColors.cardBackground,
-        elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppRadius.card),
-          side: const BorderSide(color: AppColors.border, width: 1),
+      dividerColor: p.divider,
+      tooltipTheme: TooltipThemeData(
+        decoration: BoxDecoration(
+          color: p.tooltipBg,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: p.tooltipBorder),
+        ),
+        textStyle: GoogleFonts.inter(
+          fontSize: 11.5,
+          color: Colors.white,
+          fontWeight: FontWeight.w500,
         ),
       ),
-      dividerColor: AppColors.border,
     );
   }
 }

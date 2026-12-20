@@ -23,7 +23,42 @@ class FcmService {
   static final AudioPlayer _audioPlayer = AudioPlayer();
   static final RxBool isAlarmPlaying = false.obs;
   static final RxBool soundEnabled = true.obs;
+  static final RxDouble alarmVolume = 0.8.obs;
   static final RxBool audioBlockedOnWeb = false.obs;
+
+  static Future<void> setVolume(double volume) async {
+    final clamped = volume.clamp(0.0, 1.0);
+    alarmVolume.value = clamped;
+    try {
+      await _audioPlayer.setVolume(clamped);
+    } catch (e) {
+      debugPrint('[Alarm] Lỗi cập nhật âm lượng: $e');
+    }
+  }
+
+  /// Phát thử còi báo động ngắn (1.6 giây) dùng trong mục Cài đặt
+  static Future<void> previewAlarm() async {
+    if (!soundEnabled.value) return;
+    try {
+      await _audioPlayer.stop();
+      await _audioPlayer.setReleaseMode(ReleaseMode.stop);
+      await _audioPlayer.setVolume(alarmVolume.value.clamp(0.0, 1.0));
+      await _audioPlayer.play(AssetSource('sounds/alarm.wav'));
+      audioBlockedOnWeb.value = false;
+      Future<void>.delayed(const Duration(milliseconds: 1600), () async {
+        if (!isAlarmPlaying.value) {
+          try {
+            await _audioPlayer.stop();
+          } catch (_) {}
+        }
+      });
+    } catch (e) {
+      debugPrint('[Alarm] Lỗi phát thử còi báo động: $e');
+      if (kIsWeb) {
+        audioBlockedOnWeb.value = true;
+      }
+    }
+  }
 
   static Future<void> init() async {
     // Trên trình duyệt Web chưa cấu hình Firebase Web Push → bỏ qua FCM native
@@ -74,6 +109,7 @@ class FcmService {
     }
     try {
       await _audioPlayer.setReleaseMode(ReleaseMode.loop);
+      await _audioPlayer.setVolume(alarmVolume.value.clamp(0.0, 1.0));
       await _audioPlayer.play(AssetSource('sounds/alarm.wav'));
       audioBlockedOnWeb.value = false;
     } catch (e) {

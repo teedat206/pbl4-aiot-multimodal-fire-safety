@@ -138,6 +138,38 @@ class SignalRService extends GetxService {
     return null;
   }
 
+  /// Kiểm tra trạng thái `/health` của Backend và đo độ trễ (ms)
+  Future<({bool ok, int latencyMs, String message})> checkHealth() async {
+    final sw = Stopwatch()..start();
+    try {
+      final resp = await _httpClient.get(AppConstants.healthUrl);
+      sw.stop();
+      if (resp.isOk) {
+        final rawText = resp.bodyString?.trim();
+        final summary = (rawText != null && rawText.isNotEmpty && rawText.length <= 48)
+            ? rawText
+            : 'HTTP ${resp.statusCode ?? 200} Healthy';
+        return (
+          ok: true,
+          latencyMs: sw.elapsedMilliseconds,
+          message: summary,
+        );
+      }
+      return (
+        ok: false,
+        latencyMs: sw.elapsedMilliseconds,
+        message: 'HTTP ${resp.statusCode ?? 'ERR'} — không phản hồi Healthy',
+      );
+    } catch (e) {
+      sw.stop();
+      return (
+        ok: false,
+        latencyMs: sw.elapsedMilliseconds,
+        message: 'Không kết nối được Backend (${e.runtimeType})',
+      );
+    }
+  }
+
   /// Kết nối lại khi người dùng thay đổi URL/IP Server trong Web/App
   Future<void> reconnectWithNewUrl() async {
     await stopConnection();

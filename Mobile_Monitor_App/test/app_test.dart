@@ -276,6 +276,30 @@ void main() {
 
       controller.onClose();
     });
+
+    test('persists Dark/Light theme, Reduced Motion, and Alarm Volume', () async {
+      final controller = DashboardController();
+      controller.onInit();
+
+      // Dark Mode is default
+      expect(controller.isDarkMode.value, true);
+      expect(controller.reducedMotion.value, false);
+
+      controller.setDarkMode(false);
+      controller.setReducedMotion(true);
+      await controller.setAlarmVolume(0.45);
+      controller.onClose();
+
+      // Simulate reload
+      AppConstants.initialDarkMode = true;
+      AppConstants.initialReducedMotion = false;
+      AppConstants.initialAlarmVolume = 0.8;
+      await AppSettingsStorage.hydrateOnStartup();
+
+      expect(AppConstants.initialDarkMode, false);
+      expect(AppConstants.initialReducedMotion, true);
+      expect(AppConstants.initialAlarmVolume, closeTo(0.45, 0.01));
+    });
   });
 
   group('HistoryController Filters', () {

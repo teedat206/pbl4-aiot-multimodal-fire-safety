@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart' show ThemeMode;
 import 'package:get/get.dart';
 import '../../../app/data/models/alert_log_model.dart';
 import '../../../app/data/models/telemetry_model.dart';
@@ -14,6 +15,8 @@ import '../../../core/services/app_settings_storage.dart';
 enum MetricType { all, temp, gas, smoke, co }
 
 enum AiSensitivityMode { high, standard, cooking }
+
+enum DashboardNavTab { overview, snapshots, settings }
 
 class DashboardEventItem {
   final String id;
@@ -122,6 +125,21 @@ class DashboardController extends GetxController {
   final showGasSeries = true.obs;
   final showStatusSeries = true.obs;
 
+  // ─── Navigation, Theme & Motion Preferences ──────────────────────
+  final activeTab = DashboardNavTab.overview.obs;
+  final sidebarCollapsed = false.obs;
+  final isDarkMode = AppConstants.initialDarkMode.obs;
+  final reducedMotion = AppConstants.initialReducedMotion.obs;
+
+  /// ID của dòng sự kiện mới nhất để tạo hiệu ứng lóe sáng nhẹ 1.2s khi vừa vào Nhật ký
+  final latestAlertHighlightId = RxnString();
+
+  // ─── Health Check State (Cài đặt -> Kiểm tra kết nối) ────────────
+  final isCheckingHealth = false.obs;
+  final healthCheckResult = RxnString();
+  final healthCheckOk = RxnBool();
+  final healthLatencyMs = RxnInt();
+
   // ─── Quick controls & server settings ────────────────────────────
   final selectedMetric = MetricType.all.obs;
   final selectedAiMode = AiSensitivityMode.standard.obs;
@@ -162,7 +180,98 @@ class DashboardController extends GetxController {
       _signalRService?.connectionError ?? _fallbackError;
   RxBool get isAlarmPlaying => FcmService.isAlarmPlaying;
   RxBool get soundEnabled => FcmService.soundEnabled;
+  RxDouble get alarmVolume => FcmService.alarmVolume;
   RxBool get audioBlockedOnWeb => FcmService.audioBlockedOnWeb;
+
+  /// Helper chuẩn hóa duration theo công tắc Reduced Motion
+  Duration motionDuration(Duration normal) =>
+      reducedMotion.value ? Duration.zero : normal;
+
+  void selectTab(DashboardNavTab tab) => activeTab.value = tab;
+
+  void toggleSidebar() => sidebarCollapsed.toggle();
+
+  void setDarkMode(bool dark) {
+    isDarkMode.value = dark;
+    AppConstants.initialDarkMode = dark;
+    AppSettingsStorage.saveDarkMode(dark);
+    if (!Get.testMode) {
+      Get.changeThemeMode(dark ? ThemeMode.dark : ThemeMode.light);
+    }
+  }
+
+  void toggleThemeMode() => setDarkMode(!isDarkMode.value);
+
+  void setReducedMotion(bool enabled) {
+    reducedMotion.value = enabled;
+    AppConstants.initialReducedMotion = enabled;
+    AppSettingsStorage.saveReducedMotion(enabled);
+  }
+
+  Future<void> setAlarmVolume(double volume) async {
+    final clamped = volume.clamp(0.0, 1.0);
+    AppConstants.initialAlarmVolume = clamped;
+    AppSettingsStorage.saveAlarmVolume(clamped);
+    await FcmService.setVolume(clamped);
+  }
+
+  Future<void> previewAlarm() async => FcmService.previewAlarm();
+
+  void clearTemporaryLogs() {
+    eventLogs.clear();
+    snapshotHistory.clear();
+    latestAlertHighlightId.value = null;
+  }
+
+  Future<void> runHealthCheck() async {
+    isCheckingHealth.value = true;
+    healthCheckResult.value = null;
+    healthCheckOk.value = null;
+    healthLatencyMs.value = null;
+    try {
+      final svc = _signalRService ??
+          (Get.isRegistered<SignalRService>()
+              ? Get.find<SignalRService>()
+              : null);
+      if (svc == null) {
+        healthCheckOk.value = false;
+        healthCheckResult.value = 'SignalRService chưa sẵn sàng';
+        return;
+      }
+      final res = await svc.checkHealth();
+      healthCheckOk.value = res.ok;
+      healthLatencyMs.value = res.latencyMs;
+      healthCheckResult.value = res.ok
+          ? '${res.message} · ${res.latencyMs} ms'
+          : '${res.message} (${res.latencyMs} ms)';
+    } finally {
+      isCheckingHealth.value = false;
+    }
+  }
+
+  Future<void> reconnectNow() async {
+    await _signalRService?.reconnectWithNewUrl();
+    await _fetchThresholdsFromBackend();
+    await _prefetchInitialTelemetry();
+  }
+
+  String _formatMinMax(List<FlSpot> spots, {required bool decimal}) {
+    if (spots.isEmpty) return 'Min -- · Max --';
+    double lo = spots.first.y;
+    double hi = spots.first.y;
+    for (final s in spots) {
+      if (s.y < lo) lo = s.y;
+      if (s.y > hi) hi = s.y;
+    }
+    final loStr = decimal ? formatDecimalVi(lo) : lo.toStringAsFixed(0);
+    final hiStr = decimal ? formatDecimalVi(hi) : hi.toStringAsFixed(0);
+    return 'Min $loStr · Max $hiStr';
+  }
+
+  String get tempMinMaxText => _formatMinMax(tempChartData, decimal: true);
+  String get humidityMinMaxText =>
+      _formatMinMax(humidityChartData, decimal: false);
+  String get gasMinMaxText => _formatMinMax(gasChartData, decimal: false);
 
   String get hostDisplayLabel {
     final uri = Uri.tryParse(serverHost.value);
@@ -549,6 +658,7 @@ class DashboardController extends GetxController {
     if (eventLogs.length > maxEventHistory) {
       eventLogs.removeRange(maxEventHistory, eventLogs.length);
     }
+    latestAlertHighlightId.value = item.id;
   }
 
   void _prependSnapshot(SnapshotItem item) {

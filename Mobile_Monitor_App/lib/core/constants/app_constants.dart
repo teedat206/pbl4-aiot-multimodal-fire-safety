@@ -18,6 +18,15 @@ class AppConstants {
   /// Trạng thái chế độ Demo đã nạp từ localStorage khi khởi động (mặc định Live = false)
   static bool initialDemoMode = false;
 
+  /// Chủ đề mặc định là Dark Mode (Sleek Dark Executive), lưu bền vững qua F5
+  static bool initialDarkMode = true;
+
+  /// Tùy chọn giảm chuyển động (Reduced Motion), lưu bền vững qua F5
+  static bool initialReducedMotion = false;
+
+  /// Âm lượng còi cảnh báo (0.0 – 1.0), lưu bền vững qua F5
+  static double initialAlarmVolume = 0.8;
+
   /// Cho phép cấu hình URL Camera/Snapshot riêng (tùy chọn).
   /// Nếu để trống sẽ tự suy ra từ host hiện tại.
   static String? customCameraUrl;
@@ -83,6 +92,7 @@ class AppConstants {
   static String get signalrUrl => '$apiBaseUrl$signalrHubPath';
 
   /// REST API endpoints trên Backend .NET
+  static String get healthUrl => '$apiBaseUrl/health';
   static String get latestTelemetryUrl => '$apiBaseUrl/api/telemetry/latest';
   static String recentTelemetryUrl([int count = 30]) =>
       '$apiBaseUrl/api/telemetry/recent?count=$count';

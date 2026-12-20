@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:pbl4_app/app/services/fcm_service.dart';
 import 'package:pbl4_app/app/services/signalr_service.dart';
+import 'core/constants/app_constants.dart';
 import 'core/services/app_settings_storage.dart';
 import 'core/theme/app_theme.dart';
 import 'routes/app_pages.dart';
@@ -22,8 +23,9 @@ class AppScrollBehavior extends MaterialScrollBehavior {
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Nạp xong URL Backend (?api=... hoặc localStorage) & trạng thái Demo TRƯỚC khi mở kết nối SignalR
+  // Nạp xong URL Backend (?api=... hoặc localStorage), Dark/Light, Demo, Volume TRƯỚC khi kết nối SignalR
   await AppSettingsStorage.hydrateOnStartup();
+  FcmService.alarmVolume.value = AppConstants.initialAlarmVolume;
 
   if (!kIsWeb) {
     try {
@@ -53,6 +55,9 @@ class Pbl4MonitorApp extends StatelessWidget {
       initialRoute: AppPages.INITIAL,
       getPages: AppPages.routes,
       theme: AppTheme.lightTheme,
+      darkTheme: AppTheme.darkTheme,
+      themeMode:
+          AppConstants.initialDarkMode ? ThemeMode.dark : ThemeMode.light,
       scrollBehavior: AppScrollBehavior(),
       debugShowCheckedModeBanner: false,
     );
