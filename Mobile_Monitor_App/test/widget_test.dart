@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get/get.dart';
 import 'package:pbl4_app/app/services/signalr_service.dart';
@@ -37,19 +38,188 @@ void main() {
     expect(find.text('Lịch sử Snapshot'), findsWidgets);
     expect(find.text('Cài đặt'), findsOneWidget);
     expect(find.text('AI Vision'), findsOneWidget);
+    expect(find.text('Sơ đồ vùng giám sát'), findsOneWidget);
     expect(find.text('Nhật ký cảnh báo'), findsOneWidget);
 
-    // Switch to Settings tab and verify all 4 groups exist
+    // Switch to Settings tab and verify all 4 groups + browser notification controls exist
     controller.selectTab(DashboardNavTab.settings);
     await tester.pumpAndSettle();
     expect(find.text('1. Kết nối & Nguồn dữ liệu'), findsOneWidget);
     expect(find.text('2. Giao diện & Hiệu ứng'), findsOneWidget);
     expect(find.text('3. Cảnh báo & Âm thanh'), findsOneWidget);
+    expect(find.text('Thông báo trình duyệt (T3/T4)'), findsOneWidget);
     expect(find.text('4. Thiết bị & Hệ thống'), findsOneWidget);
 
     if (Get.isRegistered<SignalRService>()) {
       await Get.find<SignalRService>().stopConnection();
     }
+    controller.onClose();
+    Get.reset();
+  });
+
+  testWidgets(
+      'Global shortcuts (F, Esc, M, D, Space, ?) work and are strictly suppressed inside TextField',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    Get.testMode = true;
+    AppSettingsStorage.clearForTest();
+    final controller = Get.put(DashboardController());
+    controller.setReducedMotion(true);
+
+    await tester.pumpWidget(
+      GetMaterialApp(
+        theme: AppTheme.lightTheme,
+        darkTheme: AppTheme.darkTheme,
+        themeMode: ThemeMode.dark,
+        home: const DashboardView(),
+      ),
+    );
+    await tester.pump();
+
+    // 1. Test shortcuts on Overview (no TextField focused)
+    expect(controller.isKioskMode.value, false);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.keyF);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.keyF);
+    await tester.pump();
+    expect(controller.isKioskMode.value, true);
+    expect(
+      find.text('Chế độ trình chiếu · Nhấn F hoặc Esc để thoát'),
+      findsOneWidget,
+    );
+
+    // Esc exits Kiosk Mode when no modal is open
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.escape);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(controller.isKioskMode.value, false);
+
+    // M toggles sound & shows compact toast
+    final initialSound = controller.soundEnabled.value;
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.keyM);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.keyM);
+    await tester.pump();
+    expect(controller.soundEnabled.value, !initialSound);
+
+    // D toggles Dark <-> Light Mode
+    final initialDark = controller.isDarkMode.value;
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.keyD);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.keyD);
+    await tester.pump();
+    expect(controller.isDarkMode.value, !initialDark);
+
+    // Space toggles Chart Pause / Live
+    expect(controller.isChartPaused.value, false);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.space);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.space);
+    await tester.pump();
+    expect(controller.isChartPaused.value, true);
+
+    // ? (Shift + /) opens Shortcuts Help modal
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.slash, character: '?');
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.slash);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpAndSettle();
+    expect(find.text('Phím tắt bàn phím'), findsOneWidget);
+
+    // Close modal via Navigator
+    Navigator.of(tester.element(find.text('Phím tắt bàn phím'))).pop();
+    await tester.pumpAndSettle();
+
+    // 2. Navigate to Settings and focus Backend URL TextField
+    controller.selectTab(DashboardNavTab.settings);
+    await tester.pumpAndSettle();
+
+    final textFieldFinder = find.byType(TextField);
+    expect(textFieldFinder, findsOneWidget);
+    await tester.tap(textFieldFinder);
+    await tester.pump();
+
+    final kioskBefore = controller.isKioskMode.value;
+    final soundBefore = controller.soundEnabled.value;
+    final darkBefore = controller.isDarkMode.value;
+    final pausedBefore = controller.isChartPaused.value;
+
+    // Press F, M, D, Space, ? while focused in TextField -> NONE should trigger shortcuts
+    for (final key in [
+      LogicalKeyboardKey.keyF,
+      LogicalKeyboardKey.keyM,
+      LogicalKeyboardKey.keyD,
+      LogicalKeyboardKey.space,
+    ]) {
+      await tester.sendKeyDownEvent(key);
+      await tester.sendKeyUpEvent(key);
+      await tester.pump();
+    }
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.slash, character: '?');
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.slash);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pump();
+
+    expect(controller.isKioskMode.value, kioskBefore);
+    expect(controller.soundEnabled.value, soundBefore);
+    expect(controller.isDarkMode.value, darkBefore);
+    expect(controller.isChartPaused.value, pausedBefore);
+    expect(find.text('Phím tắt bàn phím'), findsNothing);
+
+    // Advance past shortcut toast timer & clean up
+    await tester.pump(const Duration(seconds: 3));
+    controller.onClose();
+    Get.reset();
+  });
+
+  testWidgets(
+      'Demo mode renders Rate-of-Rise, ZoneRadarCard, Pause button & clickable Incident Evidence Modal without overflow',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    Get.testMode = true;
+    AppSettingsStorage.clearForTest();
+    final controller = Get.put(DashboardController());
+    controller.setReducedMotion(true);
+    controller.setDemoMode(true);
+
+    await tester.pumpWidget(
+      GetMaterialApp(
+        theme: AppTheme.lightTheme,
+        darkTheme: AppTheme.darkTheme,
+        themeMode: ThemeMode.dark,
+        home: const DashboardView(),
+      ),
+    );
+    await tester.pump();
+
+    // Verify Rate-of-Rise badge, ZoneRadarCard, Pause button & Incident Marker Rail render cleanly
+    expect(find.text('Đang tăng nhanh'), findsOneWidget);
+    expect(find.text('Sơ đồ vùng giám sát'), findsOneWidget);
+    expect(find.text('Tạm dừng'), findsOneWidget);
+    expect(find.text('SỰ CỐ'), findsOneWidget);
+
+    // Tap the T3 Incident Marker pill on the rail -> opens Incident Evidence Modal
+    final t3Marker = find.descendant(
+      of: find.byTooltip(
+        '${DashboardController.formatHms(controller.visibleChartIncidents.last.timestamp)} · T3 · Nguy hiểm\nNhấn để soi bối cảnh & ảnh sự cố',
+      ),
+      matching: find.text('T3'),
+    );
+    expect(t3Marker, findsOneWidget);
+    await tester.tap(t3Marker);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Bối cảnh sự cố · T3 · Nguy hiểm'), findsOneWidget);
+    Navigator.of(tester.element(find.text('Bối cảnh sự cố · T3 · Nguy hiểm')))
+        .pop();
+    await tester.pumpAndSettle();
+
+    controller.setDemoMode(false);
     controller.onClose();
     Get.reset();
   });

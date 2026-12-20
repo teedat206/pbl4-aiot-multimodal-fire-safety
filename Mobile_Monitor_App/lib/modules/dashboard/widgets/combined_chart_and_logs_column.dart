@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import '../../../core/theme/app_theme.dart';
 import '../controllers/dashboard_controller.dart';
+import 'dashboard_modals.dart';
 import 'enterprise_controls.dart';
 
 /// Biểu đồ tổng hợp (3 đường cảm biến thật: Nhiệt độ, Độ ẩm, Khí Gas/Khói + Trạng thái 0–4)
@@ -26,12 +27,14 @@ class CombinedChartCard extends StatelessWidget {
       final showHum = controller.showHumiditySeries.value;
       final showGas = controller.showGasSeries.value;
       final showStatus = controller.showStatusSeries.value;
+      final isPaused = controller.isChartPaused.value;
 
-      final rawTemps = controller.tempChartData.toList();
-      final rawHums = controller.humidityChartData.toList();
-      final rawGas = controller.gasChartData.toList();
-      final rawStatus = controller.statusChartData.toList();
-      final timestamps = controller.sampleTimestamps.toList();
+      final rawTemps = controller.displayedTempChartData.toList();
+      final rawHums = controller.displayedHumidityChartData.toList();
+      final rawGas = controller.displayedGasChartData.toList();
+      final rawStatus = controller.displayedStatusChartData.toList();
+      final timestamps = controller.displayedTimestamps.toList();
+      final visibleIncidents = controller.visibleChartIncidents;
 
       final gasScaleMax = controller.gasThresholdPpm.value >= 1500.0
           ? 2000.0
@@ -94,6 +97,38 @@ class CombinedChartCard extends StatelessWidget {
       final int pointCount = rawTemps.length;
       const double minX = 0;
       final double maxX = pointCount > 1 ? (pointCount - 1).toDouble() : 1.0;
+
+      // Tính vị trí X chính xác cho từng Incident Marker (T2 / T3 / T4) trong cửa sổ hiện tại
+      final List<_PositionedIncident> pinnedIncidents = [];
+      if (timestamps.length >= 2 && visibleIncidents.isNotEmpty) {
+        final totalMs = timestamps.last
+            .difference(timestamps.first)
+            .inMilliseconds;
+        for (final inc in visibleIncidents) {
+          final double frac = totalMs > 0
+              ? (inc.timestamp.difference(timestamps.first).inMilliseconds /
+                      totalMs)
+                  .clamp(0.0, 1.0)
+              : 1.0;
+          pinnedIncidents.add(
+            _PositionedIncident(
+              record: inc,
+              fraction: frac,
+              xValue: frac * maxX,
+            ),
+          );
+        }
+      }
+
+      final List<VerticalLine> incidentVerticalLines = pinnedIncidents.map((m) {
+        final tier = RiskTierInfo.fromLevel(m.record.level);
+        return VerticalLine(
+          x: m.xValue,
+          color: tier.accentColor.withValues(alpha: 0.55),
+          strokeWidth: 1.15,
+          dashArray: [3, 3],
+        );
+      }).toList();
 
       final Widget normalizedChart = RepaintBoundary(
         child: LineChart(
@@ -229,6 +264,9 @@ class CombinedChartCard extends StatelessWidget {
               ),
             ),
             borderData: FlBorderData(show: false),
+            extraLinesData: ExtraLinesData(
+              verticalLines: incidentVerticalLines,
+            ),
             lineBarsData: normalizedLines,
           ),
           duration: Duration.zero,
@@ -313,7 +351,15 @@ class CombinedChartCard extends StatelessWidget {
                       space: 4,
                       fitInside: SideTitleFitInsideData.fromTitleMeta(meta),
                       child: Text(
-                        controller.formatAxisTime(timestamps[idx]),
+                        controller.formatAxisTime(
+                          timestamps[idx],
+                          useSeconds: timestamps.length < 2 ||
+                              timestamps.last
+                                      .difference(timestamps.first)
+                                      .inSeconds
+                                      .abs() <=
+                                  180,
+                        ),
                         style: AppTextStyles.mono(
                           fontSize: 9.5,
                           fontWeight: FontWeight.w500,
@@ -332,6 +378,9 @@ class CombinedChartCard extends StatelessWidget {
               ),
             ),
             borderData: FlBorderData(show: false),
+            extraLinesData: ExtraLinesData(
+              verticalLines: incidentVerticalLines,
+            ),
             lineBarsData: [
               if (showStatus && statusSpots.isNotEmpty)
                 LineChartBarData(
@@ -395,13 +444,55 @@ class CombinedChartCard extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: 8),
+                if (isPaused) ...[
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 7, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: AppColors.tier1Heat.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: AppColors.tier1Heat.withValues(alpha: 0.42),
+                      ),
+                    ),
+                    child: Text(
+                      'TẠM DỪNG',
+                      style: AppTextStyles.mono(
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w700,
+                        color: p.isDark
+                            ? AppColors.tier1Heat
+                            : const Color(0xFFB45309),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
                 Text(
-                  controller.chartWindowBadgeText,
+                  controller.displayedChartWindowBadgeText,
                   style: AppTextStyles.mono(
                     fontSize: 10.5,
                     fontWeight: FontWeight.w500,
                     color: p.textMuted,
                   ),
+                ),
+                const SizedBox(width: 8),
+                EnterpriseButton(
+                  label: isPaused ? 'Tiếp tục' : 'Tạm dừng',
+                  icon: isPaused
+                      ? Icons.play_arrow_rounded
+                      : Icons.pause_rounded,
+                  variant: isPaused
+                      ? EnterpriseButtonVariant.accentTint
+                      : EnterpriseButtonVariant.secondary,
+                  accentColor: isPaused ? AppColors.tier1Heat : null,
+                  isActive: isPaused,
+                  compact: true,
+                  tooltip: isPaused
+                      ? 'Tiếp tục cập nhật trực tiếp (Space)'
+                      : 'Tạm dừng biểu đồ để soi sự cố (Space)',
+                  reducedMotion: reduced,
+                  onTap: timestamps.isEmpty ? null : controller.toggleChartPause,
                 ),
               ],
             ),
@@ -459,6 +550,19 @@ class CombinedChartCard extends StatelessWidget {
                   child: _buildShimmerChart(context, reduced),
                 ),
             ] else ...[
+              if (pinnedIncidents.isNotEmpty) ...[
+                _IncidentMarkerRail(
+                  markers: pinnedIncidents,
+                  leftAxisInset: 30,
+                  reducedMotion: reduced,
+                  onTapMarker: (rec) => DashboardModals.showIncidentEvidenceModal(
+                    context,
+                    controller: controller,
+                    incident: rec,
+                  ),
+                ),
+                const SizedBox(height: 4),
+              ],
               if (fillHeight)
                 Expanded(flex: 62, child: normalizedChart)
               else
@@ -520,6 +624,190 @@ class CombinedChartCard extends StatelessWidget {
             color.withValues(alpha: 0.10),
             color.withValues(alpha: 0.0),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PositionedIncident {
+  final IncidentRecord record;
+  final double fraction;
+  final double xValue;
+
+  const _PositionedIncident({
+    required this.record,
+    required this.fraction,
+    required this.xValue,
+  });
+}
+
+/// Dải đánh dấu sự cố (`T2`, `T3`, `T4`) gắn chính xác theo trục thời gian ngay đỉnh biểu đồ.
+/// Click vào bất kỳ marker nào sẽ mở Evidence Modal với bối cảnh cảm biến & ảnh snapshot.
+class _IncidentMarkerRail extends StatelessWidget {
+  final List<_PositionedIncident> markers;
+  final double leftAxisInset;
+  final bool reducedMotion;
+  final void Function(IncidentRecord record) onTapMarker;
+
+  const _IncidentMarkerRail({
+    required this.markers,
+    required this.leftAxisInset,
+    required this.reducedMotion,
+    required this.onTapMarker,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return SizedBox(
+      height: 22,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final double plotWidth =
+              (constraints.maxWidth - leftAxisInset).clamp(40.0, 4000.0);
+          const double tagWidth = 34.0;
+          double lastRight = -100.0;
+
+          final children = <Widget>[
+            Positioned(
+              left: 0,
+              top: 4,
+              child: Text(
+                'SỰ CỐ',
+                style: AppTextStyles.mono(
+                  fontSize: 8.5,
+                  fontWeight: FontWeight.w600,
+                  color: p.textMuted,
+                ),
+              ),
+            ),
+          ];
+
+          for (final m in markers) {
+            final double idealLeft =
+                leftAxisInset + m.fraction * plotWidth - (tagWidth / 2);
+            double placedLeft = idealLeft.clamp(
+              leftAxisInset,
+              constraints.maxWidth - tagWidth,
+            );
+            if (placedLeft < lastRight + 3) {
+              placedLeft = (lastRight + 3).clamp(
+                leftAxisInset,
+                constraints.maxWidth - tagWidth,
+              );
+            }
+            lastRight = placedLeft + tagWidth;
+
+            final tier = RiskTierInfo.fromLevel(m.record.level);
+            final timeStr = DashboardController.formatHms(m.record.timestamp);
+
+            children.add(
+              Positioned(
+                left: placedLeft,
+                top: 0,
+                child: _IncidentMarkerPin(
+                  code: tier.code,
+                  color: tier.accentColor,
+                  tooltip:
+                      '$timeStr · ${tier.badgeLabel}\nNhấn để soi bối cảnh & ảnh sự cố',
+                  reducedMotion: reducedMotion,
+                  onTap: () => onTapMarker(m.record),
+                ),
+              ),
+            );
+          }
+
+          return Stack(clipBehavior: Clip.none, children: children);
+        },
+      ),
+    );
+  }
+}
+
+class _IncidentMarkerPin extends StatefulWidget {
+  final String code;
+  final Color color;
+  final String tooltip;
+  final bool reducedMotion;
+  final VoidCallback onTap;
+
+  const _IncidentMarkerPin({
+    required this.code,
+    required this.color,
+    required this.tooltip,
+    required this.reducedMotion,
+    required this.onTap,
+  });
+
+  @override
+  State<_IncidentMarkerPin> createState() => _IncidentMarkerPinState();
+}
+
+class _IncidentMarkerPinState extends State<_IncidentMarkerPin> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return Tooltip(
+      message: widget.tooltip,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: widget.reducedMotion
+                ? Duration.zero
+                : const Duration(milliseconds: 120),
+            width: 34,
+            height: 20,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: _hovered
+                  ? widget.color
+                  : widget.color.withValues(alpha: p.isDark ? 0.22 : 0.16),
+              borderRadius: BorderRadius.circular(5),
+              border: Border.all(
+                color: widget.color.withValues(alpha: _hovered ? 1.0 : 0.72),
+                width: 1,
+              ),
+              boxShadow: _hovered
+                  ? [
+                      BoxShadow(
+                        color: widget.color.withValues(alpha: 0.45),
+                        blurRadius: 8,
+                      ),
+                    ]
+                  : null,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 4.5,
+                  height: 4.5,
+                  decoration: BoxDecoration(
+                    color: _hovered ? Colors.white : widget.color,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 3),
+                Text(
+                  widget.code,
+                  style: AppTextStyles.mono(
+                    fontSize: 9,
+                    fontWeight: FontWeight.w800,
+                    color: _hovered
+                        ? Colors.white
+                        : (p.isDark ? widget.color : const Color(0xFF0F172A)),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -835,26 +1123,33 @@ class _AlertLogTileState extends State<_AlertLogTile>
                     color: p.textSecondary,
                   ),
                 ),
-                const SizedBox(width: 8),
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: tier.bgFor(p),
-                    borderRadius: BorderRadius.circular(5),
-                    border: Border.all(color: tier.borderFor(p)),
-                  ),
-                  child: Text(
-                    tier.badgeLabel,
-                    style: AppTextStyles.mono(
-                      fontSize: 9.5,
-                      fontWeight: FontWeight.w700,
-                      color: tier.textFor(p),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: tier.bgFor(p),
+                        borderRadius: BorderRadius.circular(5),
+                        border: Border.all(color: tier.borderFor(p)),
+                      ),
+                      child: Text(
+                        tier.badgeLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTextStyles.mono(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w700,
+                          color: tier.textFor(p),
+                        ),
+                      ),
                     ),
                   ),
                 ),
-                const Spacer(),
-                if (canView)
+                if (canView) ...[
+                  const SizedBox(width: 6),
                   EnterpriseButton(
                     label: 'Xem ảnh',
                     icon: Icons.image_outlined,
@@ -864,6 +1159,7 @@ class _AlertLogTileState extends State<_AlertLogTile>
                     reducedMotion: widget.reducedMotion,
                     onTap: widget.onOpenSnapshot,
                   ),
+                ],
               ],
             ),
             const SizedBox(height: 5),

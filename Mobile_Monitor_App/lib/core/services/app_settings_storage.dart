@@ -11,6 +11,7 @@ class AppSettingsStorage {
   static const String themeModeKey = 'pbl4_theme_mode';
   static const String reducedMotionKey = 'pbl4_reduced_motion';
   static const String alarmVolumeKey = 'pbl4_alarm_volume';
+  static const String browserNotificationsKey = 'pbl4_browser_notifications';
 
   /// Chuẩn hóa Base URL: bỏ khoảng trắng và cắt mọi dấu `/` thừa ở cuối.
   static String normalizeBaseUrl(String raw) {
@@ -44,6 +45,8 @@ class AppSettingsStorage {
     AppConstants.initialDarkMode = readSavedDarkMode();
     AppConstants.initialReducedMotion = readSavedReducedMotion();
     AppConstants.initialAlarmVolume = readSavedAlarmVolume();
+    AppConstants.initialBrowserNotifications =
+        readSavedBrowserNotifications();
   }
 
   static String? readSavedBackendUrl() {
@@ -106,6 +109,15 @@ class AppSettingsStorage {
     );
   }
 
+  static bool readSavedBrowserNotifications() {
+    final raw = storage.storageRead(browserNotificationsKey);
+    return raw == 'true';
+  }
+
+  static void saveBrowserNotifications(bool enabled) {
+    storage.storageWrite(browserNotificationsKey, enabled ? 'true' : 'false');
+  }
+
   static void clearForTest() {
     storage.storageClearAll();
     AppConstants.customHost = null;
@@ -113,5 +125,6 @@ class AppSettingsStorage {
     AppConstants.initialDarkMode = true;
     AppConstants.initialReducedMotion = false;
     AppConstants.initialAlarmVolume = 0.8;
+    AppConstants.initialBrowserNotifications = false;
   }
 }

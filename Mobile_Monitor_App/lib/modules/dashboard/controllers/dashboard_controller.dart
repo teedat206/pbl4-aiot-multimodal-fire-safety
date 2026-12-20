@@ -11,6 +11,9 @@ import '../../../app/services/fcm_service.dart';
 import '../../../app/services/signalr_service.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/services/app_settings_storage.dart';
+import '../../../core/services/browser_alert_manager.dart';
+import '../../../core/services/browser_bridge.dart';
+import '../../../services/rate_of_rise_calculator.dart';
 
 enum MetricType { all, temp, gas, smoke, co }
 
@@ -77,8 +80,54 @@ class SnapshotItem {
       (snapshotUrl != null && snapshotUrl!.isNotEmpty);
 }
 
+/// Bản ghi sự cố (T2 / T3 / T4) được ghim trực tiếp lên Biểu đồ tổng hợp để soi lại.
+class IncidentRecord {
+  final String id;
+  final DateTime timestamp;
+  final int level;
+  final double temperature;
+  final double humidity;
+  final double gasPpm;
+  final String aiVisionStatus;
+  final int yoloClass;
+  final double yoloConf;
+  final String decision;
+  final String? snapshotUrl;
+  final Uint8List? snapshotBytes;
+
+  const IncidentRecord({
+    required this.id,
+    required this.timestamp,
+    required this.level,
+    required this.temperature,
+    required this.humidity,
+    required this.gasPpm,
+    required this.aiVisionStatus,
+    required this.yoloClass,
+    required this.yoloConf,
+    required this.decision,
+    this.snapshotUrl,
+    this.snapshotBytes,
+  });
+
+  bool get hasImage =>
+      level > 0 &&
+      ((snapshotBytes != null && snapshotBytes!.isNotEmpty) ||
+          (snapshotUrl != null && snapshotUrl!.isNotEmpty));
+}
+
 class DashboardController extends GetxController {
-  // ─── Service dependency ──────────────────────────────────────────
+  DashboardController({BrowserPlatform? browserPlatform})
+      : _browserPlatform = browserPlatform ?? BrowserAlertBridge() {
+    _browserAlerts = BrowserAlertManager(_browserPlatform);
+  }
+
+  // ─── Service & Browser interop dependencies ──────────────────────
+  final BrowserPlatform _browserPlatform;
+  late final BrowserAlertManager _browserAlerts;
+  void Function()? _unsubscribeFullscreen;
+  bool _enteredNativeFullscreen = false;
+
   SignalRService? _signalRService;
   StreamSubscription<TelemetryModel>? _telemetrySubscription;
   Worker? _alertWorker;
@@ -133,6 +182,80 @@ class DashboardController extends GetxController {
 
   /// ID của dòng sự kiện mới nhất để tạo hiệu ứng lóe sáng nhẹ 1.2s khi vừa vào Nhật ký
   final latestAlertHighlightId = RxnString();
+
+  // ─── 1. Rate-of-Rise (Velocity Indicator) ────────────────────────
+  final RateOfRiseCalculator _rateCalc = RateOfRiseCalculator();
+  final tempRatePer10s = RxnDouble();
+  final gasRatePerSec = RxnDouble();
+  final isTempRapidRise = false.obs;
+  final isGasRapidRise = false.obs;
+
+  String get tempVelocityText => hasData
+      ? RateOfRiseCalculator.formatTempRate(tempRatePer10s.value)
+      : '— Chờ dữ liệu';
+
+  String get gasVelocityText => hasData
+      ? RateOfRiseCalculator.formatGasRate(gasRatePerSec.value)
+      : '— Chờ dữ liệu';
+
+  int get tempVelocityDirection => hasData
+      ? RateOfRiseCalculator.directionOfTemp(tempRatePer10s.value)
+      : 0;
+
+  int get gasVelocityDirection => hasData
+      ? RateOfRiseCalculator.directionOfGas(gasRatePerSec.value)
+      : 0;
+
+  // ─── 3. Incident Markers & Chart Pause / Live ────────────────────
+  final incidents = <IncidentRecord>[].obs;
+  final isChartPaused = false.obs;
+  final _pausedTempData = <FlSpot>[].obs;
+  final _pausedHumidityData = <FlSpot>[].obs;
+  final _pausedGasData = <FlSpot>[].obs;
+  final _pausedStatusData = <FlSpot>[].obs;
+  final _pausedTimestamps = <DateTime>[].obs;
+  final _pausedIncidents = <IncidentRecord>[].obs;
+
+  List<FlSpot> get displayedTempChartData =>
+      isChartPaused.value ? _pausedTempData : tempChartData;
+  List<FlSpot> get displayedHumidityChartData =>
+      isChartPaused.value ? _pausedHumidityData : humidityChartData;
+  List<FlSpot> get displayedGasChartData =>
+      isChartPaused.value ? _pausedGasData : gasChartData;
+  List<FlSpot> get displayedStatusChartData =>
+      isChartPaused.value ? _pausedStatusData : statusChartData;
+  List<DateTime> get displayedTimestamps =>
+      isChartPaused.value ? _pausedTimestamps : sampleTimestamps;
+  List<IncidentRecord> get displayedIncidents =>
+      isChartPaused.value ? _pausedIncidents : incidents;
+
+  /// Các sự cố (T2–T4) rơi trong cửa sổ thời gian hiện tại của Biểu đồ tổng hợp.
+  List<IncidentRecord> get visibleChartIncidents {
+    final ts = displayedTimestamps;
+    final list = displayedIncidents;
+    if (ts.length < 2 || list.isEmpty) return const [];
+    final start = ts.first.subtract(const Duration(seconds: 1));
+    final end = ts.last.add(const Duration(seconds: 1));
+    final matched = list
+        .where((rec) =>
+            !rec.timestamp.isBefore(start) && !rec.timestamp.isAfter(end))
+        .toList()
+      ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
+    return matched;
+  }
+
+  // ─── 4. Out-of-Tab Browser Alerts & Notifications ────────────────
+  final browserNotificationsEnabled =
+      AppConstants.initialBrowserNotifications.obs;
+  final notificationPermission = 'unsupported'.obs;
+
+  bool get browserNotificationsSupported =>
+      _browserPlatform.supportsNotifications;
+
+  // ─── 5. Kiosk Presentation Mode & Shortcut Toast ─────────────────
+  final isKioskMode = false.obs;
+  final shortcutToastText = RxnString();
+  Timer? _toastTimer;
 
   // ─── Health Check State (Cài đặt -> Kiểm tra kết nối) ────────────
   final isCheckingHealth = false.obs;
@@ -206,6 +329,140 @@ class DashboardController extends GetxController {
     reducedMotion.value = enabled;
     AppConstants.initialReducedMotion = enabled;
     AppSettingsStorage.saveReducedMotion(enabled);
+    _syncBrowserAlerts();
+  }
+
+  // ─── Chart Pause / Live ──────────────────────────────────────────
+  void setChartPaused(bool paused) {
+    if (paused == isChartPaused.value) return;
+    if (paused) {
+      _pausedTempData.assignAll(tempChartData);
+      _pausedHumidityData.assignAll(humidityChartData);
+      _pausedGasData.assignAll(gasChartData);
+      _pausedStatusData.assignAll(statusChartData);
+      _pausedTimestamps.assignAll(sampleTimestamps);
+      _pausedIncidents.assignAll(incidents);
+      isChartPaused.value = true;
+    } else {
+      isChartPaused.value = false;
+      _pausedTempData.clear();
+      _pausedHumidityData.clear();
+      _pausedGasData.clear();
+      _pausedStatusData.clear();
+      _pausedTimestamps.clear();
+      _pausedIncidents.clear();
+    }
+  }
+
+  void toggleChartPause() => setChartPaused(!isChartPaused.value);
+
+  // ─── Browser Notification Controls ───────────────────────────────
+  void refreshNotificationPermission() {
+    notificationPermission.value = _browserPlatform.notificationPermission;
+  }
+
+  /// Chỉ gọi trực tiếp trong user gesture (click / switch).
+  Future<String> requestNotificationPermission() async {
+    final perm = await _browserPlatform.requestNotificationPermission();
+    notificationPermission.value = perm;
+    return perm;
+  }
+
+  Future<void> setBrowserNotificationsEnabled(bool enabled) async {
+    if (enabled &&
+        browserNotificationsSupported &&
+        _browserPlatform.notificationPermission == 'default') {
+      await requestNotificationPermission();
+    } else {
+      refreshNotificationPermission();
+    }
+    browserNotificationsEnabled.value = enabled;
+    AppConstants.initialBrowserNotifications = enabled;
+    AppSettingsStorage.saveBrowserNotifications(enabled);
+    _syncBrowserAlerts();
+  }
+
+  bool sendTestBrowserNotification() {
+    refreshNotificationPermission();
+    return _browserAlerts.sendTestNotification();
+  }
+
+  void openOrDownloadSnapshot(
+    String url, {
+    bool download = false,
+    String? fileName,
+  }) {
+    _browserPlatform.openUrl(url, download: download, fileName: fileName);
+  }
+
+  // ─── Kiosk Presentation Mode & Toast ─────────────────────────────
+  Future<void> setKioskMode(
+    bool enabled, {
+    bool syncBrowserFullscreen = true,
+  }) async {
+    if (enabled == isKioskMode.value) return;
+    isKioskMode.value = enabled;
+    if (enabled) {
+      activeTab.value = DashboardNavTab.overview;
+      if (syncBrowserFullscreen) {
+        final ok = await _browserPlatform.requestFullscreen();
+        _enteredNativeFullscreen = ok;
+      }
+    } else {
+      final hadNative = _enteredNativeFullscreen;
+      _enteredNativeFullscreen = false;
+      if (syncBrowserFullscreen && (hadNative || _browserPlatform.isFullscreen)) {
+        await _browserPlatform.exitFullscreen();
+      }
+    }
+  }
+
+  Future<void> toggleKioskMode({bool syncBrowserFullscreen = true}) =>
+      setKioskMode(!isKioskMode.value,
+          syncBrowserFullscreen: syncBrowserFullscreen);
+
+  Future<void> exitKioskMode({bool syncBrowserFullscreen = true}) =>
+      setKioskMode(false, syncBrowserFullscreen: syncBrowserFullscreen);
+
+  void showShortcutToast(String message) {
+    _toastTimer?.cancel();
+    shortcutToastText.value = message;
+    if (_isDisposed) return;
+    _toastTimer = Timer(const Duration(milliseconds: 2000), () {
+      if (!_isDisposed) {
+        shortcutToastText.value = null;
+      }
+    });
+  }
+
+  void _recordRateSample(DateTime ts, double temp, double gas) {
+    _rateCalc.addSample(ts, temp, gas);
+    final res = _rateCalc.compute();
+    tempRatePer10s.value = res.tempRatePer10s;
+    gasRatePerSec.value = res.gasRatePerSec;
+    isTempRapidRise.value = res.isTempRapid;
+    isGasRapidRise.value = res.isGasRapid;
+  }
+
+  void _resetRateOfRise() {
+    _rateCalc.reset();
+    tempRatePer10s.value = null;
+    gasRatePerSec.value = null;
+    isTempRapidRise.value = false;
+    isGasRapidRise.value = false;
+  }
+
+  void _syncBrowserAlerts({DateTime? eventTime}) {
+    if (_isDisposed) return;
+    _browserAlerts.update(
+      hasData: hasData,
+      level: currentAiClass.value,
+      temp: temperature.value,
+      gas: gasLevel.value,
+      notificationsEnabled: browserNotificationsEnabled.value,
+      eventTime: eventTime,
+      reducedMotion: reducedMotion.value,
+    );
   }
 
   Future<void> setAlarmVolume(double volume) async {
@@ -220,6 +477,8 @@ class DashboardController extends GetxController {
   void clearTemporaryLogs() {
     eventLogs.clear();
     snapshotHistory.clear();
+    incidents.clear();
+    _pausedIncidents.clear();
     latestAlertHighlightId.value = null;
   }
 
@@ -338,6 +597,13 @@ class DashboardController extends GetxController {
     super.onInit();
     // Đồng bộ URL đã được hydrate sẵn từ localStorage / ?api=... (không ghi đè về mặc định)
     serverHost.value = AppConstants.apiBaseUrl;
+    refreshNotificationPermission();
+    _unsubscribeFullscreen = _browserPlatform.onFullscreenChange((fs) {
+      if (!fs && isKioskMode.value && _enteredNativeFullscreen) {
+        _enteredNativeFullscreen = false;
+        isKioskMode.value = false;
+      }
+    });
 
     if (Get.isRegistered<SignalRService>()) {
       _signalRService = Get.find<SignalRService>();
@@ -357,6 +623,11 @@ class DashboardController extends GetxController {
     _isDisposed = true;
     _mockTimer?.cancel();
     _mockTimer = null;
+    _toastTimer?.cancel();
+    _toastTimer = null;
+    _unsubscribeFullscreen?.call();
+    _unsubscribeFullscreen = null;
+    _browserAlerts.dispose();
     _telemetrySubscription?.cancel();
     _alertWorker?.dispose();
     _connectionWorker?.dispose();
@@ -391,12 +662,15 @@ class DashboardController extends GetxController {
       applyTelemetry(telemetry);
     });
 
-    // Tắt mock timer & đồng bộ ngưỡng từ Backend ngay khi SignalR kết nối sống
+    // Tắt mock timer & đồng bộ ngưỡng từ Backend ngay khi SignalR kết nối sống;
+    // reset Rate-of-Rise khi mất kết nối để tránh tính sai sau thời gian gián đoạn.
     _connectionWorker?.dispose();
     _connectionWorker = ever<bool>(_signalRService!.isConnected, (connected) {
       if (connected) {
         _stopMockDataTimer();
         _fetchThresholdsFromBackend();
+      } else if (!isMockMode.value) {
+        _resetRateOfRise();
       }
     });
 
@@ -429,6 +703,9 @@ class DashboardController extends GetxController {
   void setDemoMode(bool enabled) {
     AppConstants.initialDemoMode = enabled;
     AppSettingsStorage.saveDemoMode(enabled);
+    setChartPaused(false);
+    _resetRateOfRise();
+    _browserAlerts.reset();
     if (enabled) {
       hasLiveSignal.value = false;
       isMockMode.value = true;
@@ -443,6 +720,9 @@ class DashboardController extends GetxController {
   }
 
   void _resetSeriesToWaitingState() {
+    setChartPaused(false);
+    _resetRateOfRise();
+    _browserAlerts.reset();
     tempChartData.clear();
     humidityChartData.clear();
     gasChartData.clear();
@@ -452,6 +732,7 @@ class DashboardController extends GetxController {
     sampleTimestamps.clear();
     eventLogs.clear();
     snapshotHistory.clear();
+    incidents.clear();
     temperature.value = 0.0;
     humidity.value = 0.0;
     gasLevel.value = 0.0;
@@ -471,6 +752,9 @@ class DashboardController extends GetxController {
   }
 
   void _resetSeriesForLiveData() {
+    setChartPaused(false);
+    _resetRateOfRise();
+    _browserAlerts.reset();
     tempChartData.clear();
     humidityChartData.clear();
     gasChartData.clear();
@@ -480,6 +764,7 @@ class DashboardController extends GetxController {
     sampleTimestamps.clear();
     eventLogs.clear();
     snapshotHistory.clear();
+    incidents.clear();
     _timeCounter = 0;
   }
 
@@ -516,6 +801,12 @@ class DashboardController extends GetxController {
     // Ưu tiên timestamp đã parse từ payload Backend (UTC -> local UTC+7);
     // chỉ fallback sang DateTime.now() khi payload thiếu hoặc lỗi định dạng.
     final DateTime ts = (telemetry.timestampUtc ?? DateTime.now()).toLocal();
+    // Reset Rate-of-Rise nếu đổi mã thiết bị
+    if (hasLiveSignal.value &&
+        telemetry.deviceId.isNotEmpty &&
+        telemetry.deviceId != deviceId.value) {
+      _resetRateOfRise();
+    }
     deviceId.value = telemetry.deviceId;
     temperature.value = telemetry.temp;
     if (telemetry.humidity > 0) {
@@ -573,7 +864,7 @@ class DashboardController extends GetxController {
       }
     }
 
-    // Đồng bộ mảng biểu đồ + trục thời gian + đồng hồ trong cùng 1 chu kỳ cập nhật
+    // Đồng bộ mảng biểu đồ + trục thời gian + Rate-of-Rise + đồng hồ trong cùng 1 chu kỳ cập nhật
     _appendChartPoint(
       timestamp: ts,
       temp: telemetry.temp,
@@ -583,7 +874,41 @@ class DashboardController extends GetxController {
       co: telemetry.co,
       statusClass: currentAiClass.value.toDouble(),
     );
+    _recordRateSample(ts, telemetry.temp, telemetry.gas);
     lastUpdatedAt.value = ts;
+
+    // Ghi nhận mốc sự cố T2–T4 cho Incident Markers trên biểu đồ tổng hợp
+    if (currentAiClass.value >= 2) {
+      final hasNewSnap =
+          (decodedBytes != null && decodedBytes.isNotEmpty) || isNewSnapshotUrl;
+      final shouldRecordIncident = incidents.isEmpty ||
+          incidents.first.level != currentAiClass.value ||
+          hasNewSnap ||
+          ts.difference(incidents.first.timestamp).inSeconds.abs() >= 5;
+      if (shouldRecordIncident) {
+        _prependIncident(
+          IncidentRecord(
+            id: 'inc_${ts.millisecondsSinceEpoch}',
+            timestamp: ts,
+            level: currentAiClass.value,
+            temperature: telemetry.temp,
+            humidity: humidity.value,
+            gasPpm: telemetry.gas,
+            aiVisionStatus: yoloClassLabel.value,
+            yoloClass: yoloClass.value,
+            yoloConf: yoloConf.value,
+            decision: telemetry.decision.isNotEmpty
+                ? telemetry.decision
+                : statusDetailDescription,
+            snapshotUrl: resolvedSnapshotUrl,
+            snapshotBytes: decodedBytes,
+          ),
+        );
+      }
+    }
+
+    // Đồng bộ tiêu đề tab động + Web Notification (leo thang T3/T4)
+    _syncBrowserAlerts(eventTime: ts);
 
     // Ghi nhận sự kiện mới vào nhật ký & lịch sử snapshot khi có ảnh mới hoặc đổi mức cảnh báo
     final hasNewBytes = decodedBytes != null && decodedBytes.isNotEmpty;
@@ -676,6 +1001,23 @@ class DashboardController extends GetxController {
     }
   }
 
+  void _prependIncident(IncidentRecord item) {
+    final itemUrl = item.snapshotUrl?.trim();
+    incidents.removeWhere((existing) =>
+        existing.id == item.id ||
+        (itemUrl != null &&
+            itemUrl.isNotEmpty &&
+            existing.snapshotUrl == itemUrl) ||
+        (existing.level == item.level &&
+            existing.timestamp.difference(item.timestamp).inSeconds.abs() <=
+                1));
+    incidents.insert(0, item);
+    incidents.sort((a, b) => b.timestamp.compareTo(a.timestamp));
+    if (incidents.length > maxEventHistory) {
+      incidents.removeRange(maxEventHistory, incidents.length);
+    }
+  }
+
   /// Ghi đồng bộ 1 điểm mới vào tất cả các chuỗi biểu đồ + `sampleTimestamps`
   void _appendChartPoint({
     required DateTime timestamp,
@@ -738,6 +1080,7 @@ class DashboardController extends GetxController {
     AppConstants.customHost = normalized.isEmpty ? null : normalized;
     AppSettingsStorage.saveBackendUrl(AppConstants.customHost);
     serverHost.value = AppConstants.apiBaseUrl;
+    _resetRateOfRise();
     cameraRefreshCounter.value++;
     await _signalRService?.reconnectWithNewUrl();
     await _fetchThresholdsFromBackend();
@@ -776,36 +1119,41 @@ class DashboardController extends GetxController {
     return '$h:$m';
   }
 
-  bool get _useSecondsOnAxis {
-    if (sampleTimestamps.length < 2) return true;
-    return sampleTimestamps.last
-            .difference(sampleTimestamps.first)
-            .inSeconds
-            .abs() <=
-        180;
+  bool _useSecondsOn(List<DateTime> ts) {
+    if (ts.length < 2) return true;
+    return ts.last.difference(ts.first).inSeconds.abs() <= 180;
   }
+
+  bool get _useSecondsOnAxis => _useSecondsOn(sampleTimestamps);
 
   /// Định dạng nhãn trục X: tự hiện `HH:mm:ss` khi cửa sổ <= 3 phút (nhịp 1s), `HH:mm` khi dài hơn
-  String formatAxisTime(DateTime dt) =>
-      _useSecondsOnAxis ? formatHms(dt) : formatHm(dt);
+  String formatAxisTime(DateTime dt, {bool? useSeconds}) =>
+      (useSeconds ?? _useSecondsOnAxis) ? formatHms(dt) : formatHm(dt);
 
-  String get timeWindowRangeText {
-    if (sampleTimestamps.isEmpty) return '60 giây gần nhất · UTC+7';
-    final fmt = _useSecondsOnAxis ? formatHms : formatHm;
-    return '${fmt(sampleTimestamps.first)}–${fmt(sampleTimestamps.last)} · UTC+7';
+  String _formatWindowRange(List<DateTime> ts) {
+    if (ts.isEmpty) return '60 giây gần nhất · UTC+7';
+    final fmt = _useSecondsOn(ts) ? formatHms : formatHm;
+    return '${fmt(ts.first)}–${fmt(ts.last)} · UTC+7';
   }
 
-  String get chartWindowBadgeText {
-    if (sampleTimestamps.length < 2) return '60 giây gần nhất';
-    final spanSec = sampleTimestamps.last
-        .difference(sampleTimestamps.first)
-        .inSeconds
-        .abs();
+  String _formatWindowBadge(List<DateTime> ts) {
+    if (ts.length < 2) return '60 giây gần nhất';
+    final spanSec = ts.last.difference(ts.first).inSeconds.abs();
     if (spanSec < 120) {
       return '${spanSec == 0 ? 1 : spanSec} giây gần nhất';
     }
     return '${(spanSec / 60).round()} phút gần nhất';
   }
+
+  String get timeWindowRangeText => _formatWindowRange(sampleTimestamps);
+
+  String get chartWindowBadgeText => _formatWindowBadge(sampleTimestamps);
+
+  String get displayedTimeWindowRangeText =>
+      _formatWindowRange(displayedTimestamps);
+
+  String get displayedChartWindowBadgeText =>
+      _formatWindowBadge(displayedTimestamps);
 
   // ─── DỮ LIỆU MINH HỌA (Chỉ chạy khi người dùng bật công tắc Demo) ─
   void _initMockData() {
@@ -881,6 +1229,45 @@ class DashboardController extends GetxController {
         (i) => now.subtract(Duration(seconds: count - 1 - i)),
       ),
     );
+
+    // Nạp 10 giây cuối vào RateOfRiseCalculator để Demo hiển thị ngay chỉ báo tốc độ tăng
+    _resetRateOfRise();
+    for (int i = count - 10; i < count; i++) {
+      _recordRateSample(sampleTimestamps[i], mockTemps[i], mockGas[i]);
+    }
+
+    // Ghim 2 mốc sự cố minh họa trong cửa sổ 60s để trình diễn Incident Markers & Evidence Modal
+    final incT2Time = sampleTimestamps[24];
+    final incT3Time = sampleTimestamps[44];
+    statusChartData[24] = FlSpot(24.0, 2.0);
+    statusChartData[44] = FlSpot(44.0, 3.0);
+    incidents.assignAll([
+      IncidentRecord(
+        id: 'mock_inc_t3',
+        timestamp: incT3Time,
+        level: 3,
+        temperature: mockTemps[44],
+        humidity: mockHums[44],
+        gasPpm: 420.0,
+        aiVisionStatus: 'Phát hiện khói (78%)',
+        yoloClass: 2,
+        yoloConf: 0.78,
+        decision: 'Cảnh báo khói & nhiệt tăng nhanh tại vùng giám sát (minh họa)',
+      ),
+      IncidentRecord(
+        id: 'mock_inc_t2',
+        timestamp: incT2Time,
+        level: 2,
+        temperature: mockTemps[24],
+        humidity: mockHums[24],
+        gasPpm: 285.0,
+        aiVisionStatus: 'Không phát hiện lửa',
+        yoloClass: 0,
+        yoloConf: 0.0,
+        decision: 'Khí/khói tăng đột biến ngắn hạn trong phòng (minh họa)',
+      ),
+    ]);
+    _syncBrowserAlerts(eventTime: now);
 
     final tSnap1 = now.subtract(const Duration(minutes: 2, seconds: 22));
     final tSnap2 = now.subtract(const Duration(minutes: 9, seconds: 49));
@@ -1026,7 +1413,9 @@ class DashboardController extends GetxController {
       co: 12.2 + (_random.nextDouble() - 0.5) * 0.4,
       statusClass: currentAiClass.value.toDouble(),
     );
+    _recordRateSample(tickTime, temperature.value, gasLevel.value);
     lastUpdatedAt.value = tickTime;
+    _syncBrowserAlerts(eventTime: tickTime);
 
     _scheduleNextMockTick();
   }

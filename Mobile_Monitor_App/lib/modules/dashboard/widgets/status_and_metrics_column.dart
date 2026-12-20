@@ -403,20 +403,25 @@ class StatusAndMetricsSection extends StatelessWidget {
       final threshold = controller.tempThresholdC.value;
       final reduced = controller.reducedMotion.value;
       final over = hasData && v >= threshold;
+      final rapid = hasData && controller.isTempRapidRise.value;
       final pct = hasData ? (v / threshold).clamp(0.0, 1.0) : 0.0;
       final Color gaugeColor = over
           ? (v >= 55.0 ? AppColors.tier3Danger : AppColors.tier1Heat)
-          : AppColors.tempColor;
+          : (rapid ? AppColors.tier1Heat : AppColors.tempColor);
 
       return _ExecutiveMetricGaugeCard(
         title: 'Nhiệt độ',
         icon: Icons.thermostat_outlined,
         accentColor: gaugeColor,
-        glowColor: over ? gaugeColor : null,
+        glowColor: over ? gaugeColor : (rapid ? AppColors.tier1Heat : null),
         hasData: hasData,
         numericValue: v,
         formatValue: (val) => DashboardController.formatDecimalVi(val),
         unitText: '°C',
+        velocityText: controller.tempVelocityText,
+        velocityDirection: controller.tempVelocityDirection,
+        isRapidRise: rapid,
+        rapidColor: AppColors.tier1Heat,
         statusText: over
             ? 'Vượt mốc ${threshold.toInt()} °C'
             : 'Mốc ${threshold.toInt()} °C · Ổn định',
@@ -466,20 +471,27 @@ class StatusAndMetricsSection extends StatelessWidget {
       final threshold = controller.gasThresholdPpm.value;
       final reduced = controller.reducedMotion.value;
       final over = hasData && v >= threshold;
+      final rapid = hasData && controller.isGasRapidRise.value;
       final pct = hasData && threshold > 0 ? (v / threshold).clamp(0.0, 1.0) : 0.0;
       final Color gaugeColor = over
           ? AppColors.tier3Danger
-          : (pct >= 0.75 ? AppColors.tier2Early : AppColors.gasColor);
+          : (rapid || pct >= 0.75 ? AppColors.tier2Early : AppColors.gasColor);
 
       return _ExecutiveMetricGaugeCard(
         title: 'Khí Gas / Khói',
         icon: Icons.air_outlined,
         accentColor: gaugeColor,
-        glowColor: over ? AppColors.tier3Danger : null,
+        glowColor: over
+            ? AppColors.tier3Danger
+            : (rapid ? AppColors.tier2Early : null),
         hasData: hasData,
         numericValue: v,
         formatValue: (val) => val.toStringAsFixed(0),
         unitText: 'ppm',
+        velocityText: controller.gasVelocityText,
+        velocityDirection: controller.gasVelocityDirection,
+        isRapidRise: rapid,
+        rapidColor: AppColors.tier2Early,
         statusText: over
             ? 'Vượt mốc ${threshold.toInt()} ppm'
             : 'Mốc ${threshold.toInt()} ppm · An toàn',
@@ -527,6 +539,10 @@ class _ExecutiveMetricGaugeCard extends StatelessWidget {
   final double numericValue;
   final String Function(double) formatValue;
   final String unitText;
+  final String? velocityText;
+  final int velocityDirection;
+  final bool isRapidRise;
+  final Color rapidColor;
   final String statusText;
   final bool statusHighlight;
   final String minMaxText;
@@ -545,6 +561,10 @@ class _ExecutiveMetricGaugeCard extends StatelessWidget {
     required this.numericValue,
     required this.formatValue,
     required this.unitText,
+    this.velocityText,
+    this.velocityDirection = 0,
+    this.isRapidRise = false,
+    this.rapidColor = AppColors.tier1Heat,
     required this.statusText,
     required this.statusHighlight,
     required this.minMaxText,
@@ -560,14 +580,14 @@ class _ExecutiveMetricGaugeCard extends StatelessWidget {
     final p = context.palette;
 
     return ExecutiveCard(
-      padding: const EdgeInsets.all(15),
+      padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
       glowColor: glowColor,
       reducedMotion: reducedMotion,
       onTap: onTap,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Header row + open modal icon
+          // Header row + rapid-rise badge + open modal icon
           Row(
             children: [
               Icon(icon, size: 15, color: accentColor),
@@ -584,6 +604,41 @@ class _ExecutiveMetricGaugeCard extends StatelessWidget {
                   ),
                 ),
               ),
+              if (hasData && isRapidRise) ...[
+                Container(
+                  margin: const EdgeInsets.only(right: 7),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: rapidColor.withValues(alpha: p.isDark ? 0.16 : 0.12),
+                    borderRadius: BorderRadius.circular(5),
+                    border: Border.all(
+                      color:
+                          rapidColor.withValues(alpha: p.isDark ? 0.50 : 0.42),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.trending_up_rounded,
+                        size: 11,
+                        color: p.isDark ? rapidColor : const Color(0xFFB45309),
+                      ),
+                      const SizedBox(width: 3),
+                      Text(
+                        'Đang tăng nhanh',
+                        style: AppTextStyles.sans(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w700,
+                          color:
+                              p.isDark ? rapidColor : const Color(0xFFB45309),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               Tooltip(
                 message: 'Mở biểu đồ chi tiết',
                 child: Icon(
@@ -594,9 +649,9 @@ class _ExecutiveMetricGaugeCard extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
 
-          // Left value + Right Arc Gauge (matching reference layout)
+          // Left value + velocity + Right Arc Gauge
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
@@ -635,7 +690,7 @@ class _ExecutiveMetricGaugeCard extends StatelessWidget {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: AppTextStyles.mono(
-                                  fontSize: 28,
+                                  fontSize: 27,
                                   fontWeight: FontWeight.w700,
                                   color: p.textPrimary,
                                   height: 1.0,
@@ -655,7 +710,30 @@ class _ExecutiveMetricGaugeCard extends StatelessWidget {
                           ],
                         ),
                       ),
-                      const SizedBox(height: 7),
+                      if (velocityText != null) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          velocityText!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTextStyles.mono(
+                            fontSize: 10.5,
+                            fontWeight: isRapidRise
+                                ? FontWeight.w700
+                                : FontWeight.w600,
+                            color: isRapidRise
+                                ? (p.isDark
+                                    ? rapidColor
+                                    : const Color(0xFFB45309))
+                                : (velocityDirection > 0
+                                    ? AppColors.tier1Heat
+                                    : (velocityDirection < 0
+                                        ? AppColors.tier0Safe
+                                        : p.textMuted)),
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 5),
                       Text(
                         statusText,
                         maxLines: 1,
@@ -667,7 +745,7 @@ class _ExecutiveMetricGaugeCard extends StatelessWidget {
                           color: statusHighlight ? accentColor : p.textSecondary,
                         ),
                       ),
-                      const SizedBox(height: 3),
+                      const SizedBox(height: 2),
                       Text(
                         minMaxText,
                         maxLines: 1,
@@ -688,7 +766,7 @@ class _ExecutiveMetricGaugeCard extends StatelessWidget {
                 color: hasData ? accentColor : p.textMuted,
                 centerLabel: gaugeCenterText,
                 centerSubLabel: gaugeSubText,
-                size: 74,
+                size: 72,
                 strokeWidth: 6.5,
                 glow: hasData,
                 reducedMotion: reducedMotion,

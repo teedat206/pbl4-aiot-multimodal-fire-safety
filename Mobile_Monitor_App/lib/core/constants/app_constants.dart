@@ -27,6 +27,9 @@ class AppConstants {
   /// Âm lượng còi cảnh báo (0.0 – 1.0), lưu bền vững qua F5
   static double initialAlarmVolume = 0.8;
 
+  /// Bật/tắt Web Notification API khi leo thang lên T3/T4, lưu bền vững qua F5
+  static bool initialBrowserNotifications = false;
+
   /// Cho phép cấu hình URL Camera/Snapshot riêng (tùy chọn).
   /// Nếu để trống sẽ tự suy ra từ host hiện tại.
   static String? customCameraUrl;

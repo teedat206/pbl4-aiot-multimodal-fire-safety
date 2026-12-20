@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -559,6 +560,278 @@ class DashboardModals {
     );
   }
 
+  /// Modal soi bối cảnh sự cố khi click vào Incident Marker (`T2 / T3 / T4`) trên biểu đồ
+  static void showIncidentEvidenceModal(
+    BuildContext context, {
+    required DashboardController controller,
+    required IncidentRecord incident,
+  }) {
+    _showExecutiveDialog(
+      context,
+      reducedMotion: controller.reducedMotion.value,
+      builder: (ctx) => _IncidentEvidenceDialog(
+        controller: controller,
+        incident: incident,
+      ),
+    );
+  }
+
+  /// Lightbox phóng to ảnh snapshot bằng InteractiveViewer
+  static void showZoomedImageModal(
+    BuildContext context, {
+    required DashboardController controller,
+    String? imageUrl,
+    Uint8List? imageBytes,
+    required String title,
+  }) {
+    _showExecutiveDialog(
+      context,
+      reducedMotion: controller.reducedMotion.value,
+      builder: (ctx) {
+        final p = ctx.palette;
+        final reduced = controller.reducedMotion.value;
+        return Container(
+          constraints: const BoxConstraints(maxWidth: 1080, maxHeight: 740),
+          decoration: BoxDecoration(
+            gradient: p.cardGradient,
+            borderRadius: BorderRadius.circular(AppRadius.modal),
+            border: Border.all(color: p.borderHover),
+            boxShadow: p.modalShadow,
+          ),
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.zoom_in_rounded, size: 18, color: p.accent),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTextStyles.sans(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
+                        color: p.textPrimary,
+                      ),
+                    ),
+                  ),
+                  if (imageUrl != null && imageUrl.isNotEmpty) ...[
+                    EnterpriseButton(
+                      label: 'Tải ảnh',
+                      icon: Icons.download_rounded,
+                      variant: EnterpriseButtonVariant.secondary,
+                      compact: true,
+                      reducedMotion: reduced,
+                      onTap: () => controller.openOrDownloadSnapshot(
+                        imageUrl,
+                        download: true,
+                        fileName: imageUrl.split('/').last,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  EnterpriseIconButton(
+                    icon: Icons.close_rounded,
+                    tooltip: 'Đóng',
+                    reducedMotion: reduced,
+                    onTap: () => Navigator.of(ctx).pop(),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Flexible(
+                child: AspectRatio(
+                  aspectRatio: 16 / 9,
+                  child: Container(
+                    clipBehavior: Clip.antiAlias,
+                    decoration: BoxDecoration(
+                      color: p.pageBg,
+                      borderRadius: BorderRadius.circular(AppRadius.md),
+                      border: Border.all(color: p.border),
+                    ),
+                    child: InteractiveViewer(
+                      minScale: 1.0,
+                      maxScale: 4.0,
+                      child: imageBytes != null && imageBytes.isNotEmpty
+                          ? Image.memory(
+                              imageBytes,
+                              fit: BoxFit.contain,
+                              gaplessPlayback: true,
+                            )
+                          : (imageUrl != null && imageUrl.isNotEmpty
+                              ? Image.network(
+                                  imageUrl,
+                                  fit: BoxFit.contain,
+                                  gaplessPlayback: true,
+                                )
+                              : const SizedBox.shrink()),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  /// Modal danh sách phím tắt toàn cục (mở bằng phím `?` hoặc icon bàn phím)
+  static void showShortcutsHelpModal(
+    BuildContext context, {
+    required DashboardController controller,
+  }) {
+    _showExecutiveDialog(
+      context,
+      reducedMotion: controller.reducedMotion.value,
+      builder: (ctx) {
+        final p = ctx.palette;
+        final reduced = controller.reducedMotion.value;
+        const rows = <(String, String)>[
+          ('F', 'Bật / Tắt Chế độ Trình chiếu (Kiosk Mode)'),
+          ('Esc', 'Thoát Chế độ Trình chiếu (khi không có hộp thoại)'),
+          ('M', 'Tắt / Bật nhanh âm thanh còi cảnh báo'),
+          ('D', 'Chuyển nhanh Dark Mode ↔ Light Mode'),
+          ('Space', 'Tạm dừng / Tiếp tục Biểu đồ tổng hợp'),
+          ('?', 'Mở bảng tra cứu phím tắt này'),
+        ];
+
+        return Container(
+          constraints: const BoxConstraints(maxWidth: 480),
+          decoration: BoxDecoration(
+            gradient: p.cardGradient,
+            borderRadius: BorderRadius.circular(AppRadius.modal),
+            border: Border.all(color: p.borderHover),
+            boxShadow: p.modalShadow,
+          ),
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: p.accent.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(AppRadius.md),
+                      border: Border.all(
+                        color: p.accent.withValues(alpha: 0.30),
+                      ),
+                    ),
+                    child: Icon(Icons.keyboard_outlined,
+                        size: 17, color: p.accent),
+                  ),
+                  const SizedBox(width: 11),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Phím tắt bàn phím',
+                          style: AppTextStyles.sans(
+                            fontSize: 15.5,
+                            fontWeight: FontWeight.w800,
+                            color: p.textPrimary,
+                          ),
+                        ),
+                        Text(
+                          'Điều khiển nhanh khi thuyết trình & giám sát',
+                          style: AppTextStyles.sans(
+                            fontSize: 11.5,
+                            color: p.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  EnterpriseIconButton(
+                    icon: Icons.close_rounded,
+                    tooltip: 'Đóng',
+                    reducedMotion: reduced,
+                    onTap: () => Navigator.of(ctx).pop(),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Divider(height: 1, color: p.divider),
+              const SizedBox(height: 10),
+              for (final (keyLabel, desc) in rows)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(
+                    children: [
+                      Container(
+                        constraints: const BoxConstraints(minWidth: 56),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 9, vertical: 4),
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: p.subtleSurface,
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: p.borderHover),
+                        ),
+                        child: Text(
+                          keyLabel,
+                          style: AppTextStyles.mono(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: p.textPrimary,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Text(
+                          desc,
+                          style: AppTextStyles.sans(
+                            fontSize: 12.5,
+                            color: p.textPrimary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              const SizedBox(height: 10),
+              Divider(height: 1, color: p.divider),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Icon(Icons.info_outline_rounded,
+                      size: 14, color: p.textMuted),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Tự động vô hiệu hóa khi đang nhập trong ô văn bản.',
+                      style: AppTextStyles.sans(
+                        fontSize: 11,
+                        color: p.textMuted,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  EnterpriseButton(
+                    label: 'Đóng',
+                    variant: EnterpriseButtonVariant.secondary,
+                    compact: true,
+                    reducedMotion: reduced,
+                    onTap: () => Navigator.of(ctx).pop(),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   static Widget _miniStat(BuildContext context, String label, String value) {
     final p = context.palette;
     return Column(
@@ -799,5 +1072,381 @@ class _QuickSnapshotDialogState extends State<_QuickSnapshotDialog> {
         ),
       );
     });
+  }
+}
+
+class _IncidentEvidenceDialog extends StatelessWidget {
+  final DashboardController controller;
+  final IncidentRecord incident;
+
+  const _IncidentEvidenceDialog({
+    required this.controller,
+    required this.incident,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final reduced = controller.reducedMotion.value;
+    final tier = RiskTierInfo.fromLevel(incident.level);
+    final timeStr = DashboardController.formatHms(incident.timestamp);
+    final resolvedUrl = AppConstants.resolveSnapshotUrl(incident.snapshotUrl);
+    final hasBytes =
+        incident.snapshotBytes != null && incident.snapshotBytes!.isNotEmpty;
+    final hasImage = incident.level > 0 && (hasBytes || resolvedUrl != null);
+
+    final String visionDetail = incident.yoloConf > 0
+        ? '${incident.aiVisionStatus} (${(incident.yoloConf * 100).round()}%)'
+        : incident.aiVisionStatus;
+
+    final Widget metricsSection = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: tier.subtleTintFor(p),
+            borderRadius: BorderRadius.circular(AppRadius.md),
+            border: Border.all(color: tier.borderFor(p)),
+          ),
+          child: Row(
+            children: [
+              Icon(tier.icon, size: 17, color: tier.accentColor),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Text(
+                  incident.decision.isNotEmpty
+                      ? incident.decision
+                      : tier.bannerTitle,
+                  style: AppTextStyles.sans(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: p.textPrimary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: _evidenceTile(
+                context,
+                icon: Icons.thermostat_outlined,
+                color: AppColors.tempColor,
+                label: 'Nhiệt độ',
+                value:
+                    '${DashboardController.formatDecimalVi(incident.temperature)} °C',
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _evidenceTile(
+                context,
+                icon: Icons.water_drop_outlined,
+                color: AppColors.humidityColor,
+                label: 'Độ ẩm',
+                value: '${incident.humidity.toStringAsFixed(0)}%',
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: _evidenceTile(
+                context,
+                icon: Icons.air_outlined,
+                color: AppColors.gasColor,
+                label: 'Khí Gas / Khói',
+                value: '${incident.gasPpm.toStringAsFixed(0)} ppm',
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: _evidenceTile(
+                context,
+                icon: incident.yoloClass > 0
+                    ? Icons.local_fire_department_rounded
+                    : Icons.videocam_outlined,
+                color: incident.yoloClass > 0
+                    ? AppColors.tier3Danger
+                    : AppColors.tier0Safe,
+                label: 'AI Vision',
+                value: visionDetail,
+                monoValue: false,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+
+    final Widget snapshotSection = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        AspectRatio(
+          aspectRatio: 16 / 9,
+          child: Container(
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(
+              color: p.pageBg,
+              borderRadius: BorderRadius.circular(AppRadius.md),
+              border: Border.all(color: p.border),
+            ),
+            child: hasBytes
+                ? Image.memory(
+                    incident.snapshotBytes!,
+                    fit: BoxFit.contain,
+                    gaplessPlayback: true,
+                  )
+                : (resolvedUrl != null
+                    ? Image.network(
+                        resolvedUrl,
+                        fit: BoxFit.contain,
+                        gaplessPlayback: true,
+                        loadingBuilder: (_, child, progress) {
+                          if (progress == null) return child;
+                          return Center(
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: p.accent,
+                            ),
+                          );
+                        },
+                        errorBuilder: (_, __, ___) => Center(
+                          child: Text(
+                            'Không tải được ảnh snapshot.',
+                            style: AppTextStyles.sans(
+                              fontSize: 12,
+                              color: p.textSecondary,
+                            ),
+                          ),
+                        ),
+                      )
+                    : Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.photo_camera_outlined,
+                                size: 26, color: p.textMuted),
+                            const SizedBox(height: 6),
+                            Text(
+                              'Chưa có ảnh snapshot cho sự cố này',
+                              style: AppTextStyles.sans(
+                                fontSize: 11.5,
+                                color: p.textSecondary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      )),
+          ),
+        ),
+        if (hasImage) ...[
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: EnterpriseButton(
+                  label: 'Phóng to',
+                  icon: Icons.zoom_in_rounded,
+                  variant: EnterpriseButtonVariant.secondary,
+                  compact: true,
+                  reducedMotion: reduced,
+                  onTap: () => DashboardModals.showZoomedImageModal(
+                    context,
+                    controller: controller,
+                    imageUrl: resolvedUrl,
+                    imageBytes: incident.snapshotBytes,
+                    title: 'Snapshot sự cố $timeStr · ${tier.badgeLabel}',
+                  ),
+                ),
+              ),
+              if (resolvedUrl != null) ...[
+                const SizedBox(width: 8),
+                Expanded(
+                  child: EnterpriseButton(
+                    label: 'Tải ảnh',
+                    icon: Icons.download_rounded,
+                    variant: EnterpriseButtonVariant.accentTint,
+                    compact: true,
+                    reducedMotion: reduced,
+                    onTap: () => controller.openOrDownloadSnapshot(
+                      resolvedUrl,
+                      download: true,
+                      fileName: resolvedUrl.split('/').last,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ],
+    );
+
+    return LayoutBuilder(
+      builder: (ctx, constraints) {
+        final wide = constraints.maxWidth >= 740;
+        return Container(
+          constraints: BoxConstraints(
+            maxWidth: wide ? 860 : 540,
+            maxHeight: 680,
+          ),
+          decoration: BoxDecoration(
+            gradient: p.cardGradient,
+            borderRadius: BorderRadius.circular(AppRadius.modal),
+            border: Border.all(color: tier.borderFor(p)),
+            boxShadow: p.modalShadow,
+          ),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Header
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: tier.accentColor.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(AppRadius.md),
+                        border: Border.all(color: tier.borderFor(p)),
+                      ),
+                      child: Icon(tier.icon, size: 18, color: tier.accentColor),
+                    ),
+                    const SizedBox(width: 11),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Bối cảnh sự cố · ${tier.badgeLabel}',
+                            style: AppTextStyles.sans(
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w800,
+                              color: p.textPrimary,
+                            ),
+                          ),
+                          Text(
+                            'Thời điểm $timeStr · UTC+7',
+                            style: AppTextStyles.mono(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w500,
+                              color: p.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    EnterpriseIconButton(
+                      icon: Icons.close_rounded,
+                      tooltip: 'Đóng',
+                      reducedMotion: reduced,
+                      onTap: () => Navigator.of(ctx).pop(),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Divider(height: 1, color: p.divider),
+                const SizedBox(height: 14),
+                if (wide)
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(flex: 52, child: metricsSection),
+                      const SizedBox(width: 16),
+                      Expanded(flex: 48, child: snapshotSection),
+                    ],
+                  )
+                else ...[
+                  metricsSection,
+                  const SizedBox(height: 14),
+                  snapshotSection,
+                ],
+                const SizedBox(height: 16),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    EnterpriseButton(
+                      label: 'Đóng',
+                      variant: EnterpriseButtonVariant.secondary,
+                      reducedMotion: reduced,
+                      onTap: () => Navigator.of(ctx).pop(),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _evidenceTile(
+    BuildContext context, {
+    required IconData icon,
+    required Color color,
+    required String label,
+    required String value,
+    bool monoValue = true,
+  }) {
+    final p = context.palette;
+    return Container(
+      padding: const EdgeInsets.all(11),
+      decoration: BoxDecoration(
+        color: p.subtleSurface,
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        border: Border.all(color: p.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 13.5, color: color),
+              const SizedBox(width: 5),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTextStyles.sans(
+                    fontSize: 10.5,
+                    color: p.textSecondary,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 5),
+          Text(
+            value,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: monoValue
+                ? AppTextStyles.mono(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w700,
+                    color: p.textPrimary,
+                  )
+                : AppTextStyles.sans(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: color,
+                  ),
+          ),
+        ],
+      ),
+    );
   }
 }

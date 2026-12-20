@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/theme/app_theme.dart';
@@ -9,13 +10,122 @@ import '../widgets/enterprise_controls.dart';
 import '../widgets/settings_view.dart';
 import '../widgets/snapshot_history_view.dart';
 import '../widgets/status_and_metrics_column.dart';
+import '../widgets/zone_radar_card.dart';
 
 /// Khung ứng dụng Sleek Dark Executive + Glowing Edge:
 /// - Left Sidebar thu gọn được (Wordmark + Tổng quan / Lịch sử Snapshot / Cài đặt + Badge thiết bị)
-/// - Topbar tối giản (Tiêu đề trang + Badge trạng thái Live/Demo/Mất kết nối + Icon Âm thanh / Theme / Cài đặt)
-/// - AnimatedSwitcher 200ms fade giữa 3 trang
-class DashboardView extends GetView<DashboardController> {
+/// - Topbar tối giản (Tiêu đề trang + Badge Live/Demo + Icon Kiosk / Âm thanh / Theme / Phím tắt / Cài đặt)
+/// - Chế độ Trình chiếu (Kiosk Mode - phím F) & Phím tắt toàn cục (F, Esc, M, D, Space, ?)
+class DashboardView extends StatefulWidget {
   const DashboardView({super.key});
+
+  @override
+  State<DashboardView> createState() => _DashboardViewState();
+}
+
+class _DashboardViewState extends State<DashboardView> {
+  DashboardController get controller => Get.find<DashboardController>();
+
+  @override
+  void initState() {
+    super.initState();
+    HardwareKeyboard.instance.addHandler(_handleGlobalKeyEvent);
+  }
+
+  @override
+  void dispose() {
+    HardwareKeyboard.instance.removeHandler(_handleGlobalKeyEvent);
+    super.dispose();
+  }
+
+  /// Kiểm tra con trỏ đang nằm trong ô nhập liệu (`EditableText` / `TextField`)
+  /// để tuyệt đối KHÔNG kích hoạt phím tắt khi người dùng đang gõ URL hoặc dữ liệu.
+  bool _isTypingInEditable() {
+    final focus = FocusManager.instance.primaryFocus;
+    final ctx = focus?.context;
+    if (ctx == null) return false;
+    if (ctx.widget is EditableText) return true;
+    return ctx.findAncestorWidgetOfExactType<EditableText>() != null;
+  }
+
+  bool _handleGlobalKeyEvent(KeyEvent event) {
+    if (!mounted) return false;
+    if (event is! KeyDownEvent) return false;
+    if (!Get.isRegistered<DashboardController>()) return false;
+
+    final kb = HardwareKeyboard.instance;
+    if (kb.isControlPressed || kb.isAltPressed || kb.isMetaPressed) {
+      return false;
+    }
+
+    // Chống xung đột nhập liệu tuyệt đối khi đang focus TextField / EditableText
+    if (_isTypingInEditable()) return false;
+
+    final nav = Navigator.maybeOf(context);
+    final bool hasOpenModal = nav != null && nav.canPop();
+
+    // Esc: chỉ thoát Kiosk Mode khi không có modal nào đang mở
+    if (event.logicalKey == LogicalKeyboardKey.escape) {
+      if (hasOpenModal) return false;
+      if (controller.isKioskMode.value) {
+        controller.exitKioskMode();
+        return true;
+      }
+      return false;
+    }
+
+    // Không kích phím tắt nền khi đang mở hộp thoại/modal
+    if (hasOpenModal) return false;
+
+    final key = event.logicalKey;
+
+    // F: Bật / Tắt Chế độ Trình chiếu (Kiosk Mode)
+    if (key == LogicalKeyboardKey.keyF) {
+      controller.toggleKioskMode();
+      return true;
+    }
+
+    // M: Tắt / Bật nhanh âm thanh còi cảnh báo + toast phản hồi
+    if (key == LogicalKeyboardKey.keyM) {
+      final nextOn = !controller.soundEnabled.value;
+      controller.toggleSound();
+      controller.showShortcutToast(nextOn ? 'Âm thanh: Bật' : 'Âm thanh: Tắt');
+      return true;
+    }
+
+    // D: Chuyển nhanh Dark Mode <-> Light Mode
+    if (key == LogicalKeyboardKey.keyD) {
+      controller.toggleThemeMode();
+      controller.showShortcutToast(
+        controller.isDarkMode.value
+            ? 'Giao diện: Dark Mode'
+            : 'Giao diện: Light Mode',
+      );
+      return true;
+    }
+
+    // Space: Tạm dừng / Tiếp tục Biểu đồ tổng hợp
+    if (key == LogicalKeyboardKey.space) {
+      controller.toggleChartPause();
+      controller.showShortcutToast(
+        controller.isChartPaused.value
+            ? 'Biểu đồ: Đã tạm dừng'
+            : 'Biểu đồ: Tiếp tục trực tiếp',
+      );
+      return true;
+    }
+
+    // ?: Mở modal tra cứu phím tắt
+    final bool isQuestionMark = event.character == '?' ||
+        (key == LogicalKeyboardKey.slash && kb.isShiftPressed) ||
+        key == LogicalKeyboardKey.question;
+    if (isQuestionMark) {
+      DashboardModals.showShortcutsHelpModal(context, controller: controller);
+      return true;
+    }
+
+    return false;
+  }
 
   String _pageTitle(DashboardNavTab tab) {
     switch (tab) {
@@ -30,86 +140,142 @@ class DashboardView extends GetView<DashboardController> {
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final bool showPersistentSidebar = constraints.maxWidth >= 960;
-        final p = context.palette;
+    return Obx(() {
+      final isKiosk = controller.isKioskMode.value;
+      final toastMsg = controller.shortcutToastText.value;
+      final reduced = controller.reducedMotion.value;
+      final p = context.palette;
 
-        return Scaffold(
-          backgroundColor: p.pageBg,
-          drawer: showPersistentSidebar
-              ? null
-              : Drawer(
-                  width: 240,
-                  backgroundColor: p.sidebarBg,
-                  shape: const RoundedRectangleBorder(),
-                  child: SafeArea(
-                    child: _buildSidebarContent(
-                      context,
-                      collapsed: false,
-                      isDrawer: true,
-                    ),
-                  ),
-                ),
-          body: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (showPersistentSidebar)
-                Obx(() {
-                  final collapsed = controller.sidebarCollapsed.value;
-                  final reduced = controller.reducedMotion.value;
-                  return AnimatedContainer(
-                    duration: reduced
-                        ? Duration.zero
-                        : const Duration(milliseconds: 200),
-                    curve: Curves.easeOutCubic,
-                    width: collapsed ? 70 : 224,
-                    decoration: BoxDecoration(
-                      color: p.sidebarBg,
-                      border: Border(
-                        right: BorderSide(color: p.border, width: 1),
-                      ),
-                    ),
-                    child: _buildSidebarContent(
-                      context,
-                      collapsed: collapsed,
-                      isDrawer: false,
-                    ),
-                  );
-                }),
-              Expanded(
-                child: Column(
+      return LayoutBuilder(
+        builder: (context, constraints) {
+          final bool showPersistentSidebar =
+              !isKiosk && constraints.maxWidth >= 960;
+
+          final Widget mainContent = isKiosk
+              ? _buildOverviewPage(context, kioskMode: true)
+              : Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    _buildTopbar(
-                      context,
-                      showMenuButton: !showPersistentSidebar,
-                    ),
-                    Expanded(
-                      child: Obx(() {
-                        final tab = controller.activeTab.value;
-                        final reduced = controller.reducedMotion.value;
-                        return AnimatedSwitcher(
-                          duration: reduced
+                    if (showPersistentSidebar)
+                      Obx(() {
+                        final collapsed = controller.sidebarCollapsed.value;
+                        final red = controller.reducedMotion.value;
+                        return AnimatedContainer(
+                          duration: red
                               ? Duration.zero
                               : const Duration(milliseconds: 200),
-                          switchInCurve: Curves.easeOut,
-                          switchOutCurve: Curves.easeIn,
-                          child: KeyedSubtree(
-                            key: ValueKey(tab),
-                            child: _buildTabContent(context, tab),
+                          curve: Curves.easeOutCubic,
+                          width: collapsed ? 70 : 224,
+                          decoration: BoxDecoration(
+                            color: p.sidebarBg,
+                            border: Border(
+                              right: BorderSide(color: p.border, width: 1),
+                            ),
+                          ),
+                          child: _buildSidebarContent(
+                            context,
+                            collapsed: collapsed,
+                            isDrawer: false,
                           ),
                         );
                       }),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _buildTopbar(
+                            context,
+                            showMenuButton: !showPersistentSidebar,
+                          ),
+                          Expanded(
+                            child: Obx(() {
+                              final tab = controller.activeTab.value;
+                              final red = controller.reducedMotion.value;
+                              return AnimatedSwitcher(
+                                duration: red
+                                    ? Duration.zero
+                                    : const Duration(milliseconds: 200),
+                                switchInCurve: Curves.easeOut,
+                                switchOutCurve: Curves.easeIn,
+                                child: KeyedSubtree(
+                                  key: ValueKey(tab),
+                                  child: _buildTabContent(context, tab),
+                                ),
+                              );
+                            }),
+                          ),
+                        ],
+                      ),
                     ),
                   ],
-                ),
-              ),
-            ],
-          ),
-        );
-      },
-    );
+                );
+
+          return Scaffold(
+            backgroundColor: p.pageBg,
+            drawer: (isKiosk || showPersistentSidebar)
+                ? null
+                : Drawer(
+                    width: 240,
+                    backgroundColor: p.sidebarBg,
+                    shape: const RoundedRectangleBorder(),
+                    child: SafeArea(
+                      child: _buildSidebarContent(
+                        context,
+                        collapsed: false,
+                        isDrawer: true,
+                      ),
+                    ),
+                  ),
+            body: Stack(
+              children: [
+                Positioned.fill(child: mainContent),
+
+                // Floating exit pill when in Kiosk Presentation Mode
+                if (isKiosk)
+                  Positioned(
+                    top: 12,
+                    right: 16,
+                    child: _KioskExitPill(
+                      reducedMotion: reduced,
+                      onExit: () => controller.exitKioskMode(),
+                    ),
+                  ),
+
+                // Compact shortcut feedback toast (M / D / Space)
+                if (toastMsg != null)
+                  Positioned(
+                    bottom: 18,
+                    left: 0,
+                    right: 0,
+                    child: IgnorePointer(
+                      child: Center(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: p.tooltipBg.withValues(alpha: 0.94),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: p.tooltipBorder),
+                            boxShadow: p.cardShadow,
+                          ),
+                          child: Text(
+                            toastMsg,
+                            style: AppTextStyles.mono(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          );
+        },
+      );
+    });
   }
 
   Widget _buildSidebarContent(
@@ -426,10 +592,19 @@ class DashboardView extends GetView<DashboardController> {
             ),
             const SizedBox(width: 8),
             EnterpriseIconButton(
+              icon: Icons.present_to_all_outlined,
+              tooltip: 'Chế độ trình chiếu / Kiosk Mode (F)',
+              reducedMotion: reduced,
+              onTap: () => controller.toggleKioskMode(),
+            ),
+            const SizedBox(width: 4),
+            EnterpriseIconButton(
               icon: soundOn
                   ? Icons.volume_up_outlined
                   : Icons.volume_off_outlined,
-              tooltip: soundOn ? 'Tắt âm thanh cảnh báo' : 'Bật âm thanh cảnh báo',
+              tooltip: soundOn
+                  ? 'Tắt âm thanh cảnh báo (M)'
+                  : 'Bật âm thanh cảnh báo (M)',
               active: soundOn,
               activeColor: p.accent,
               reducedMotion: reduced,
@@ -440,9 +615,21 @@ class DashboardView extends GetView<DashboardController> {
               icon: isDark
                   ? Icons.light_mode_outlined
                   : Icons.dark_mode_outlined,
-              tooltip: isDark ? 'Chuyển sang Light Mode' : 'Chuyển sang Dark Mode',
+              tooltip: isDark
+                  ? 'Chuyển sang Light Mode (D)'
+                  : 'Chuyển sang Dark Mode (D)',
               reducedMotion: reduced,
               onTap: controller.toggleThemeMode,
+            ),
+            const SizedBox(width: 4),
+            EnterpriseIconButton(
+              icon: Icons.keyboard_outlined,
+              tooltip: 'Phím tắt bàn phím (?)',
+              reducedMotion: reduced,
+              onTap: () => DashboardModals.showShortcutsHelpModal(
+                context,
+                controller: controller,
+              ),
             ),
             const SizedBox(width: 4),
             EnterpriseIconButton(
@@ -471,9 +658,12 @@ class DashboardView extends GetView<DashboardController> {
   }
 
   /// Trang Tổng quan:
-  /// - Desktop (>= 1140px & >= 700px): 2 cột vừa khít viewport (Trái 65%: Trạng thái + Lưới 2×2 Arc Gauge + Biểu đồ tổng hợp; Phải 35%: Nhật ký cảnh báo full-height)
-  /// - Nhỏ hơn: Tự chuyển cuộn dọc mượt 1 cột
-  Widget _buildOverviewPage(BuildContext context) {
+  /// - Desktop (>= 1140px & >= 680px): 2 cột vừa khít viewport:
+  ///   + Trái: Trạng thái + Lưới 2×2 Arc Gauge (Rate-of-Rise) + Biểu đồ tổng hợp (Pause + Incident Markers)
+  ///   + Phải: Sơ đồ vùng giám sát 2D (ZoneRadarCard) + Nhật ký cảnh báo (cuộn nội bộ)
+  /// - Chế độ Trình chiếu (Kiosk): ẩn Sidebar & Topbar, mở rộng tối đa cho máy chiếu 16:9
+  /// - Màn hình nhỏ: tự chuyển cuộn dọc mượt 1 cột
+  Widget _buildOverviewPage(BuildContext context, {bool kioskMode = false}) {
     return LayoutBuilder(
       builder: (context, constraints) {
         final bool isDesktopSplit =
@@ -503,17 +693,17 @@ class DashboardView extends GetView<DashboardController> {
 
         if (isDesktopSplit) {
           return Padding(
-            padding: const EdgeInsets.all(18),
+            padding: EdgeInsets.all(kioskMode ? 14 : 16),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Expanded(
-                  flex: 65,
+                  flex: kioskMode ? 62 : 65,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       statusAndGrid,
-                      const SizedBox(height: 14),
+                      const SizedBox(height: 12),
                       Expanded(
                         child: CombinedChartCard(
                           controller: controller,
@@ -523,10 +713,33 @@ class DashboardView extends GetView<DashboardController> {
                     ],
                   ),
                 ),
-                const SizedBox(width: 16),
+                const SizedBox(width: 14),
                 Expanded(
-                  flex: 35,
-                  child: alertLogsPanel,
+                  flex: kioskMode ? 38 : 35,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (kioskMode)
+                        Expanded(
+                          flex: 46,
+                          child: ZoneRadarCard(
+                            controller: controller,
+                            fillHeight: true,
+                            height: null,
+                          ),
+                        )
+                      else
+                        ZoneRadarCard(
+                          controller: controller,
+                          height: 224,
+                        ),
+                      const SizedBox(height: 12),
+                      Expanded(
+                        flex: kioskMode ? 54 : 1,
+                        child: alertLogsPanel,
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
@@ -539,6 +752,11 @@ class DashboardView extends GetView<DashboardController> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               statusAndGrid,
+              const SizedBox(height: 14),
+              ZoneRadarCard(
+                controller: controller,
+                height: 230,
+              ),
               const SizedBox(height: 14),
               CombinedChartCard(
                 controller: controller,
@@ -790,5 +1008,75 @@ class _SidebarNavItemState extends State<_SidebarNavItem> {
       item = Tooltip(message: widget.label, child: item);
     }
     return item;
+  }
+}
+
+/// Thanh pill nổi gọn ở góc trên phải khi ở Chế độ Trình chiếu (Kiosk Mode)
+class _KioskExitPill extends StatefulWidget {
+  final bool reducedMotion;
+  final VoidCallback onExit;
+
+  const _KioskExitPill({
+    required this.reducedMotion,
+    required this.onExit,
+  });
+
+  @override
+  State<_KioskExitPill> createState() => _KioskExitPillState();
+}
+
+class _KioskExitPillState extends State<_KioskExitPill> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onExit,
+        child: AnimatedContainer(
+          duration: widget.reducedMotion
+              ? Duration.zero
+              : const Duration(milliseconds: 150),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(
+            color: p.tooltipBg.withValues(alpha: _hovered ? 0.96 : 0.78),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: _hovered ? p.accent.withValues(alpha: 0.7) : p.tooltipBorder,
+            ),
+            boxShadow: p.cardShadow,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.present_to_all_rounded,
+                size: 13.5,
+                color: p.accent,
+              ),
+              const SizedBox(width: 7),
+              Text(
+                'Chế độ trình chiếu · Nhấn F hoặc Esc để thoát',
+                style: AppTextStyles.sans(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white,
+                ),
+              ),
+              const SizedBox(width: 8),
+              const Icon(
+                Icons.close_rounded,
+                size: 13.5,
+                color: Color(0xFF9CA3AF),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }

@@ -499,6 +499,30 @@ class _SettingsViewState extends State<SettingsView> {
     final vol = ctrl.alarmVolume.value;
     final tempThr = ctrl.tempThresholdC.value;
     final gasThr = ctrl.gasThresholdPpm.value;
+    final notifEnabled = ctrl.browserNotificationsEnabled.value;
+    final notifPerm = ctrl.notificationPermission.value;
+    final notifSupported = ctrl.browserNotificationsSupported;
+
+    String permLabel;
+    Color permColor;
+    switch (notifPerm) {
+      case 'granted':
+        permLabel = 'Đã cấp quyền';
+        permColor = AppColors.tier0Safe;
+        break;
+      case 'denied':
+        permLabel = 'Bị chặn';
+        permColor = AppColors.tier3Danger;
+        break;
+      case 'default':
+        permLabel = 'Chưa cấp quyền';
+        permColor = AppColors.tier1Heat;
+        break;
+      default:
+        permLabel = 'Không hỗ trợ';
+        permColor = p.textMuted;
+        break;
+    }
 
     return ExecutiveCard(
       padding: const EdgeInsets.all(18),
@@ -619,6 +643,103 @@ class _SettingsViewState extends State<SettingsView> {
                   );
                 },
               ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Divider(height: 1, color: p.divider),
+          const SizedBox(height: 12),
+
+          // Web Notification API (T3/T4 out-of-tab alert)
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            'Thông báo trình duyệt (T3/T4)',
+                            style: AppTextStyles.sans(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: p.textPrimary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: permColor.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(5),
+                            border: Border.all(
+                              color: permColor.withValues(alpha: 0.40),
+                            ),
+                          ),
+                          child: Text(
+                            permLabel,
+                            style: AppTextStyles.mono(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w700,
+                              color: permColor,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      notifPerm == 'denied'
+                          ? 'Quyền đang bị chặn — hãy bật lại Thông báo trên thanh địa chỉ trình duyệt.'
+                          : 'Bắn thông báo ngoài tab khi mức cảnh báo leo thang lên T3 hoặc T4 (giãn cách 15 giây).',
+                      style: AppTextStyles.sans(
+                        fontSize: 11,
+                        color: p.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Switch.adaptive(
+                value: notifEnabled,
+                activeTrackColor: p.accent,
+                onChanged: notifSupported
+                    ? (val) => ctrl.setBrowserNotificationsEnabled(val)
+                    : null,
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              if (notifSupported && notifPerm == 'default')
+                EnterpriseButton(
+                  label: 'Xin quyền thông báo',
+                  icon: Icons.notifications_outlined,
+                  variant: EnterpriseButtonVariant.accentTint,
+                  compact: true,
+                  reducedMotion: reduced,
+                  onTap: () async {
+                    await ctrl.requestNotificationPermission();
+                  },
+                ),
+              if (notifSupported && notifPerm == 'granted')
+                EnterpriseButton(
+                  label: 'Gửi thử thông báo',
+                  icon: Icons.send_outlined,
+                  variant: EnterpriseButtonVariant.secondary,
+                  compact: true,
+                  reducedMotion: reduced,
+                  onTap: () {
+                    ctrl.sendTestBrowserNotification();
+                  },
+                ),
             ],
           ),
           const SizedBox(height: 14),
