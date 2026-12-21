@@ -10,7 +10,6 @@ import '../widgets/enterprise_controls.dart';
 import '../widgets/settings_view.dart';
 import '../widgets/snapshot_history_view.dart';
 import '../widgets/status_and_metrics_column.dart';
-import '../widgets/zone_radar_card.dart';
 
 /// Khung ứng dụng Sleek Dark Executive + Glowing Edge:
 /// - Left Sidebar thu gọn được (Wordmark + Tổng quan / Lịch sử Snapshot / Cài đặt + Badge thiết bị)
@@ -290,9 +289,6 @@ class _DashboardViewState extends State<DashboardView> {
       final demo = controller.isMockMode.value;
       final reduced = controller.reducedMotion.value;
       final snapCount = controller.snapshotHistory.length;
-      final Color statusColor = online
-          ? AppColors.tier0Safe
-          : (demo ? p.accent : AppColors.waitingDot);
 
       void onSelect(DashboardNavTab tab) {
         controller.selectTab(tab);
@@ -320,20 +316,18 @@ class _DashboardViewState extends State<DashboardView> {
                     child: MouseRegion(
                       cursor: SystemMouseCursors.click,
                       child: BrandWordmark(
-                        statusColor: statusColor,
-                        pulse: online || demo,
+                        isConnected: online,
+                        isDemo: demo,
                         compact: true,
-                        reducedMotion: reduced,
                       ),
                     ),
                   )
                 else ...[
                   Expanded(
                     child: BrandWordmark(
-                      statusColor: statusColor,
-                      pulse: online || demo,
+                      isConnected: online,
+                      isDemo: demo,
                       compact: false,
-                      reducedMotion: reduced,
                     ),
                   ),
                   if (!isDrawer)
@@ -429,44 +423,35 @@ class _DashboardViewState extends State<DashboardView> {
                 ),
                 child: collapsed
                     ? Center(
-                        child: PulsingStatusDot(
-                          color: statusColor,
-                          size: 7,
-                          pulse: (online || demo) && !reduced,
+                        child: Text(
+                          'S3',
+                          style: AppTextStyles.mono(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                            color: p.textSecondary,
+                          ),
                         ),
                       )
-                    : Row(
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          PulsingStatusDot(
-                            color: statusColor,
-                            size: 6.5,
-                            pulse: (online || demo) && !reduced,
+                          Text(
+                            controller.deviceId.value,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppTextStyles.mono(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: p.textPrimary,
+                            ),
                           ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  controller.deviceId.value,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: AppTextStyles.mono(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w600,
-                                    color: p.textPrimary,
-                                  ),
-                                ),
-                                Text(
-                                  online
-                                      ? 'Online · UTC+7'
-                                      : (demo ? 'Demo Mode' : 'Standby'),
-                                  style: AppTextStyles.subtitle(
-                                    fontSize: 10,
-                                    color: p.textMuted,
-                                  ),
-                                ),
-                              ],
+                          Text(
+                            online
+                                ? 'Online · UTC+7'
+                                : (demo ? 'Demo Mode' : 'Standby'),
+                            style: AppTextStyles.subtitle(
+                              fontSize: 10,
+                              color: p.textMuted,
                             ),
                           ),
                         ],
@@ -575,24 +560,13 @@ class _DashboardViewState extends State<DashboardView> {
                         color: statusColor.withValues(alpha: 0.35),
                       ),
                     ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        PulsingStatusDot(
-                          color: statusColor,
-                          size: 6,
-                          pulse: (online || demo) && !reduced,
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          statusLabel,
-                          style: AppTextStyles.sans(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                            color: statusColor,
-                          ),
-                        ),
-                      ],
+                    child: Text(
+                      statusLabel,
+                      style: AppTextStyles.sans(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: statusColor,
+                      ),
                     ),
                   ),
                 ),
@@ -668,7 +642,7 @@ class _DashboardViewState extends State<DashboardView> {
   /// Trang Tổng quan:
   /// - Desktop (>= 1140px & >= 680px): 2 cột vừa khít viewport:
   ///   + Trái: Trạng thái + Lưới 2×2 Arc Gauge (Rate-of-Rise) + Biểu đồ tổng hợp (Pause + Incident Markers)
-  ///   + Phải: Sơ đồ vùng giám sát 2D (ZoneRadarCard) + Nhật ký cảnh báo (cuộn nội bộ)
+  ///   + Phải: Nhật ký cảnh báo chiếm trọn chiều cao (căn bằng mép trên/dưới cột trái, cuộn nội bộ)
   /// - Chế độ Trình chiếu (Kiosk): ẩn Sidebar & Topbar, mở rộng tối đa cho máy chiếu 16:9
   /// - Màn hình nhỏ: tự chuyển cuộn dọc mượt 1 cột
   Widget _buildOverviewPage(BuildContext context, {bool kioskMode = false}) {
@@ -724,30 +698,7 @@ class _DashboardViewState extends State<DashboardView> {
                 const SizedBox(width: 14),
                 Expanded(
                   flex: kioskMode ? 38 : 35,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (kioskMode)
-                        Expanded(
-                          flex: 46,
-                          child: ZoneRadarCard(
-                            controller: controller,
-                            fillHeight: true,
-                            height: null,
-                          ),
-                        )
-                      else
-                        ZoneRadarCard(
-                          controller: controller,
-                          height: 224,
-                        ),
-                      const SizedBox(height: 12),
-                      Expanded(
-                        flex: kioskMode ? 54 : 1,
-                        child: alertLogsPanel,
-                      ),
-                    ],
-                  ),
+                  child: alertLogsPanel,
                 ),
               ],
             ),
@@ -760,11 +711,6 @@ class _DashboardViewState extends State<DashboardView> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               statusAndGrid,
-              const SizedBox(height: 14),
-              ZoneRadarCard(
-                controller: controller,
-                height: 230,
-              ),
               const SizedBox(height: 14),
               CombinedChartCard(
                 controller: controller,

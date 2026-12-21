@@ -8,6 +8,8 @@ import 'package:pbl4_app/core/services/app_settings_storage.dart';
 import 'package:pbl4_app/core/theme/app_theme.dart';
 import 'package:pbl4_app/modules/dashboard/controllers/dashboard_controller.dart';
 import 'package:pbl4_app/modules/dashboard/views/dashboard_view.dart';
+import 'package:pbl4_app/modules/dashboard/widgets/combined_chart_and_logs_column.dart';
+import 'package:pbl4_app/modules/dashboard/widgets/status_and_metrics_column.dart';
 
 void main() {
   setUpAll(() {
@@ -42,8 +44,17 @@ void main() {
     expect(find.text('Lịch sử Snapshot'), findsWidgets);
     expect(find.text('Cài đặt'), findsOneWidget);
     expect(find.text('AI Vision'), findsOneWidget);
-    expect(find.text('Sơ đồ vùng giám sát'), findsOneWidget);
+    expect(find.text('Sơ đồ vùng giám sát'), findsNothing);
     expect(find.text('Nhật ký cảnh báo'), findsOneWidget);
+
+    // Verify AlertLogsPanel fills full right column height flush with left column
+    final leftStatusTop =
+        tester.getTopLeft(find.byType(StatusAndMetricsSection)).dy;
+    final leftChartBottom =
+        tester.getBottomLeft(find.byType(CombinedChartCard)).dy;
+    final rightLogsRect = tester.getRect(find.byType(AlertLogsPanel));
+    expect(rightLogsRect.top, closeTo(leftStatusTop, 0.5));
+    expect(rightLogsRect.bottom, closeTo(leftChartBottom, 0.5));
 
     // Switch to Settings tab and verify all 4 groups + browser notification controls exist
     controller.selectTab(DashboardNavTab.settings);
@@ -178,7 +189,7 @@ void main() {
   });
 
   testWidgets(
-      'Demo mode renders Rate-of-Rise, ZoneRadarCard, Pause button & clickable Incident Evidence Modal without overflow',
+      'Demo mode renders Rate-of-Rise, full-height AlertLogsPanel, Pause button & clickable Incident Evidence Modal without overflow',
       (WidgetTester tester) async {
     tester.view.physicalSize = const Size(1440, 900);
     tester.view.devicePixelRatio = 1.0;
@@ -201,9 +212,10 @@ void main() {
     );
     await tester.pump();
 
-    // Verify Rate-of-Rise badge, ZoneRadarCard, Pause button & Incident Marker Rail render cleanly
+    // Verify Rate-of-Rise badge, Pause button & Incident Marker Rail render cleanly (no ZoneRadarCard)
     expect(find.text('Đang tăng nhanh'), findsOneWidget);
-    expect(find.text('Sơ đồ vùng giám sát'), findsOneWidget);
+    expect(find.text('Sơ đồ vùng giám sát'), findsNothing);
+    expect(find.text('Nhật ký cảnh báo'), findsOneWidget);
     expect(find.text('Tạm dừng'), findsOneWidget);
     expect(find.text('SỰ CỐ'), findsOneWidget);
 

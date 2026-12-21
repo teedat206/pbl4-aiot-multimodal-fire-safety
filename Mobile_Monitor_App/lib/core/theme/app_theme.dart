@@ -36,7 +36,7 @@ class AppRadius {
 class AppTextStyles {
   static const List<FontFeature> tabular = AppTypography.tabular;
 
-  /// CHỈ dùng cho timestamp/đồng hồ, mã thiết bị, nhãn kỹ thuật Zone Radar, URL/endpoint & mã T0–T4 độc lập.
+  /// CHỈ dùng cho timestamp/đồng hồ, mã thiết bị, URL/endpoint & mã T0–T4 độc lập.
   static TextStyle mono({
     double fontSize = 11.5,
     FontWeight fontWeight = FontWeight.w500,

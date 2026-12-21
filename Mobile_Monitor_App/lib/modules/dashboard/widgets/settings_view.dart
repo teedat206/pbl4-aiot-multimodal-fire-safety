@@ -150,34 +150,20 @@ class _SettingsViewState extends State<SettingsView> {
                     : p.border,
               ),
             ),
-            child: Row(
-              children: [
-                PulsingStatusDot(
-                  color: online
-                      ? AppColors.tier0Safe
-                      : (isDemo ? p.accent : AppColors.waitingDot),
-                  size: 6.5,
-                  pulse: (online || isDemo) && !reduced,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    online
-                        ? 'Đã kết nối · ${ctrl.hostDisplayLabel}'
-                        : (isDemo
-                            ? 'Đang chạy dữ liệu Demo (1s/nhịp)'
-                            : 'Chưa kết nối · ${ctrl.hostDisplayLabel}'),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppTextStyles.sans(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w500,
-                      color: online ? AppColors.tier0Safe : p.textPrimary,
-                      tabularFigures: true,
-                    ),
-                  ),
-                ),
-              ],
+            child: Text(
+              online
+                  ? 'Đã kết nối · ${ctrl.hostDisplayLabel}'
+                  : (isDemo
+                      ? 'Đang chạy dữ liệu Demo (1s/nhịp)'
+                      : 'Chưa kết nối · ${ctrl.hostDisplayLabel}'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: AppTextStyles.sans(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w500,
+                color: online ? AppColors.tier0Safe : p.textPrimary,
+                tabularFigures: true,
+              ),
             ),
           ),
           const SizedBox(height: 14),

@@ -11,20 +11,44 @@ enum EnterpriseButtonVariant {
 }
 
 /// Wordmark kỹ thuật tối giản: `PBL4` (đậm) + `FIRE SAFETY` (mảnh, in hoa, giãn chữ)
-/// kèm chấm tín hiệu nhỏ (không dùng ô vuông đen nhét icon mặc định).
+/// kèm biểu tượng trạng thái kết nối duy nhất cạnh logo (`check_circle_outline` / `cancel_outlined`).
 class BrandWordmark extends StatelessWidget {
-  final Color statusColor;
-  final bool pulse;
+  final bool isConnected;
+  final bool isDemo;
   final bool compact;
-  final bool reducedMotion;
 
   const BrandWordmark({
     super.key,
-    required this.statusColor,
-    this.pulse = false,
+    required this.isConnected,
+    this.isDemo = false,
     this.compact = false,
-    this.reducedMotion = false,
   });
+
+  Widget _buildConnectionIcon(BuildContext context, {double size = 16.5}) {
+    final p = context.palette;
+    final IconData icon;
+    final Color color;
+    final String tooltip;
+
+    if (isConnected) {
+      icon = Icons.check_circle_outline;
+      color = AppColors.tier0Safe; // #10B981
+      tooltip = 'Đã kết nối Backend';
+    } else if (isDemo) {
+      icon = Icons.check_circle_outline;
+      color = p.textSecondary;
+      tooltip = 'Chế độ Demo';
+    } else {
+      icon = Icons.cancel_outlined;
+      color = AppColors.tier3Danger; // #EF4444
+      tooltip = 'Chưa kết nối Backend';
+    }
+
+    return Tooltip(
+      message: tooltip,
+      child: Icon(icon, size: size, color: color),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -43,11 +67,7 @@ class BrandWordmark extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 3),
-          PulsingStatusDot(
-            color: statusColor,
-            size: 6,
-            pulse: pulse && !reducedMotion,
-          ),
+          _buildConnectionIcon(context, size: 15.5),
         ],
       );
     }
@@ -85,11 +105,7 @@ class BrandWordmark extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 6),
-        PulsingStatusDot(
-          color: statusColor,
-          size: 6,
-          pulse: pulse && !reducedMotion,
-        ),
+        _buildConnectionIcon(context, size: 16.5),
       ],
     );
   }
@@ -562,33 +578,16 @@ class _SegmentedChannelTabState extends State<SegmentedChannelTab> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  AnimatedContainer(
-                    duration: dur,
-                    width: 6,
-                    height: 6,
-                    decoration: BoxDecoration(
-                      color: widget.selected
-                          ? widget.color
-                          : p.textMuted.withValues(alpha: 0.45),
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    widget.label,
-                    style: AppTextStyles.sans(
-                      fontSize: 11.5,
-                      fontWeight:
-                          widget.selected ? FontWeight.w600 : FontWeight.w500,
-                      color: widget.selected
-                          ? p.textPrimary
-                          : (_hovered ? p.textPrimary : p.textSecondary),
-                    ),
-                  ),
-                ],
+              Text(
+                widget.label,
+                style: AppTextStyles.sans(
+                  fontSize: 11.5,
+                  fontWeight:
+                      widget.selected ? FontWeight.w600 : FontWeight.w500,
+                  color: widget.selected
+                      ? p.textPrimary
+                      : (_hovered ? p.textPrimary : p.textSecondary),
+                ),
               ),
               const SizedBox(height: 5),
               AnimatedContainer(
@@ -883,95 +882,5 @@ class _EnterpriseIconButtonState extends State<EnterpriseIconButton> {
       child = Tooltip(message: widget.tooltip!, child: child);
     }
     return child;
-  }
-}
-
-/// Chấm tròn trạng thái với vòng pulse dịu (chu kỳ 2s), bọc RepaintBoundary tối ưu 60fps
-class PulsingStatusDot extends StatefulWidget {
-  final Color color;
-  final double size;
-  final bool pulse;
-
-  const PulsingStatusDot({
-    super.key,
-    required this.color,
-    this.size = 8,
-    this.pulse = true,
-  });
-
-  @override
-  State<PulsingStatusDot> createState() => _PulsingStatusDotState();
-}
-
-class _PulsingStatusDotState extends State<PulsingStatusDot>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 2000),
-    );
-    if (widget.pulse) {
-      _controller.repeat();
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant PulsingStatusDot oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.pulse && !_controller.isAnimating) {
-      _controller.repeat();
-    } else if (!widget.pulse && _controller.isAnimating) {
-      _controller.stop();
-      _controller.value = 0;
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final double boxSize = widget.size * 2.2;
-    return RepaintBoundary(
-      child: SizedBox(
-        width: boxSize,
-        height: boxSize,
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            if (widget.pulse)
-              AnimatedBuilder(
-                animation: _controller,
-                builder: (_, __) {
-                  final t = Curves.easeOut.transform(_controller.value);
-                  return Container(
-                    width: widget.size * (1.0 + t * 1.25),
-                    height: widget.size * (1.0 + t * 1.25),
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: widget.color.withValues(alpha: (1.0 - t) * 0.45),
-                    ),
-                  );
-                },
-              ),
-            Container(
-              width: widget.size,
-              height: widget.size,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: widget.color,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
   }
 }

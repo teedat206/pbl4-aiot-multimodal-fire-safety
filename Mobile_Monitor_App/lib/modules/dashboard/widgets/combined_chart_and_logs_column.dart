@@ -198,18 +198,11 @@ class CombinedChartCard extends StatelessWidget {
                       textAlign: TextAlign.left,
                       children: [
                         TextSpan(
-                          text: '● ',
-                          style: TextStyle(
-                            color: meta.color,
-                            fontSize: 9.5,
-                            height: 1.25,
-                          ),
-                        ),
-                        TextSpan(
                           text: '${meta.label}: ',
                           style: AppTextStyles.sans(
-                            color: const Color(0xFFD1D5DB),
+                            color: meta.color,
                             fontSize: 10.5,
+                            fontWeight: FontWeight.w500,
                             height: 1.25,
                           ),
                         ),
@@ -797,29 +790,15 @@ class _IncidentMarkerPinState extends State<_IncidentMarkerPin> {
                     ]
                   : null,
             ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 4.5,
-                  height: 4.5,
-                  decoration: BoxDecoration(
-                    color: _hovered ? Colors.white : widget.color,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-                const SizedBox(width: 3),
-                Text(
-                  widget.code,
-                  style: AppTextStyles.mono(
-                    fontSize: 9,
-                    fontWeight: FontWeight.w600,
-                    color: _hovered
-                        ? Colors.white
-                        : (p.isDark ? widget.color : const Color(0xFF0F172A)),
-                  ),
-                ),
-              ],
+            child: Text(
+              widget.code,
+              style: AppTextStyles.mono(
+                fontSize: 9,
+                fontWeight: FontWeight.w600,
+                color: _hovered
+                    ? Colors.white
+                    : (p.isDark ? widget.color : const Color(0xFF0F172A)),
+              ),
             ),
           ),
         ),
@@ -926,7 +905,7 @@ class _AlertLogsPanelState extends State<AlertLogsPanel> {
               shrinkWrap: !widget.fillHeight,
               physics: widget.fillHeight
                   ? const AlwaysScrollableScrollPhysics()
-                  : const NeverScrollableScrollPhysics(),
+                  : const ClampingScrollPhysics(),
               padding: const EdgeInsets.only(right: 6),
               itemCount: logs.length,
               separatorBuilder: (_, __) => const SizedBox(height: 8),
@@ -1026,7 +1005,7 @@ class _AlertLogsPanelState extends State<AlertLogsPanel> {
               Expanded(child: listContent)
             else
               ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 360),
+                constraints: const BoxConstraints(maxHeight: 380),
                 child: listContent,
               ),
           ],

@@ -75,27 +75,14 @@ class StatusAndMetricsSection extends StatelessWidget {
                       borderRadius: BorderRadius.circular(6),
                       border: Border.all(color: tier.borderFor(p)),
                     ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (level >= 2) ...[
-                          PulsingStatusDot(
-                            color: tier.accentColor,
-                            size: 5.5,
-                            pulse: !reduced,
-                          ),
-                          const SizedBox(width: 5),
-                        ],
-                        Text(
-                          tier.badgeLabel,
-                          style: AppTextStyles.sans(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w600,
-                            color: tier.textFor(p),
-                            tabularFigures: true,
-                          ),
-                        ),
-                      ],
+                    child: Text(
+                      tier.badgeLabel,
+                      style: AppTextStyles.sans(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        color: tier.textFor(p),
+                        tabularFigures: true,
+                      ),
                     ),
                   ),
                 const Spacer(),
@@ -284,24 +271,13 @@ class StatusAndMetricsSection extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
-                          children: [
-                            Text(
-                              t.code,
-                              style: AppTextStyles.mono(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: isActive ? t.textFor(p) : p.textMuted,
-                              ),
-                            ),
-                            const Spacer(),
-                            if (isActive)
-                              PulsingStatusDot(
-                                color: t.accentColor,
-                                size: 5,
-                                pulse: t.level >= 2 && !reduced,
-                              ),
-                          ],
+                        Text(
+                          t.code,
+                          style: AppTextStyles.mono(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: isActive ? t.textFor(p) : p.textMuted,
+                          ),
                         ),
                         const SizedBox(height: 3),
                         Text(
@@ -887,39 +863,24 @@ class _ExecutiveAiVisionCard extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: 7),
-                      Row(
-                        children: [
-                          if (isAlert) ...[
-                            PulsingStatusDot(
-                              color: accentColor,
-                              size: 5.5,
-                              pulse: !reducedMotion,
-                            ),
-                            const SizedBox(width: 5),
-                          ],
-                          Expanded(
-                            child: Text(
-                              isAlert
-                                  ? (yoloClass == 1
-                                      ? 'Phát hiện lửa · Xem ảnh'
-                                      : 'Phát hiện khói · Xem ảnh')
-                                  : (snapshotCount > 0
-                                      ? '$snapshotCount snapshot · Nhấn để xem'
-                                      : 'Giám sát YOLOv8 realtime'),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: AppTextStyles.sans(
-                                fontSize: 11,
-                                fontWeight: isAlert
-                                    ? FontWeight.w600
-                                    : FontWeight.w400,
-                                color: isAlert ? accentColor : p.textSecondary,
-                                height: 1.4,
-                                tabularFigures: true,
-                              ),
-                            ),
-                          ),
-                        ],
+                      Text(
+                        isAlert
+                            ? (yoloClass == 1
+                                ? 'Phát hiện lửa · Xem ảnh'
+                                : 'Phát hiện khói · Xem ảnh')
+                            : (snapshotCount > 0
+                                ? '$snapshotCount snapshot · Nhấn để xem'
+                                : 'Giám sát YOLOv8 realtime'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTextStyles.sans(
+                          fontSize: 11,
+                          fontWeight:
+                              isAlert ? FontWeight.w600 : FontWeight.w400,
+                          color: isAlert ? accentColor : p.textSecondary,
+                          height: 1.4,
+                          tabularFigures: true,
+                        ),
                       ),
                     ],
                   ],

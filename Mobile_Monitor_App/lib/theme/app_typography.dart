@@ -7,7 +7,7 @@ import 'package:google_fonts/google_fonts.dart';
 /// 2. `Be Vietnam Pro` + `tabularFigures` — Số đo lớn (`42,8`, `58`, `119`), Arc Gauge,
 ///    Min/Max, Rate-of-Rise và số đếm sự kiện (giữ dấu phẩy tự nhiên, không nhảy cột ngang).
 /// 3. `JetBrains Mono` + `tabularFigures` — CHỈ dành cho timestamp/đồng hồ, mã thiết bị,
-///    nhãn kỹ thuật Zone Radar (`FOV 80°`, `ZONE-A1`), URL/endpoint và mã cấp độ độc lập (`T0`–`T4`).
+///    URL/endpoint và mã cấp độ độc lập (`T0`–`T4`).
 class AppTypography {
   static const List<FontFeature> tabular = [FontFeature.tabularFigures()];
 
@@ -57,8 +57,8 @@ class AppTypography {
     );
   }
 
-  /// Vai trò 3: CHỈ dùng cho timestamp/đồng hồ, mã thiết bị, nhãn kỹ thuật Zone Radar,
-  /// URL/endpoint và mã cấp độ độc lập (`T0`–`T4`), phím tắt (`JetBrains Mono` + `tabularFigures`).
+  /// Vai trò 3: CHỈ dùng cho timestamp/đồng hồ, mã thiết bị, URL/endpoint,
+  /// mã cấp độ độc lập (`T0`–`T4`) và phím tắt (`JetBrains Mono` + `tabularFigures`).
   static TextStyle mono({
     double fontSize = 11.5,
     FontWeight fontWeight = FontWeight.w500,
