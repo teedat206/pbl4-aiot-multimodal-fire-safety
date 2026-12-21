@@ -5,6 +5,7 @@ import 'package:get/get.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:pbl4_app/app/services/signalr_service.dart';
 import 'package:pbl4_app/core/services/app_settings_storage.dart';
+import 'package:pbl4_app/core/services/browser_platform.dart';
 import 'package:pbl4_app/core/theme/app_theme.dart';
 import 'package:pbl4_app/modules/dashboard/controllers/dashboard_controller.dart';
 import 'package:pbl4_app/modules/dashboard/views/dashboard_view.dart';
@@ -246,8 +247,9 @@ void main() {
     Get.reset();
   });
 
+
   testWidgets(
-      'Feathered CircularThemeReveal (550ms ShaderMask) animates from Topbar & Settings and respects Reduced Motion',
+      'Theme switch (non-View-Transitions fallback): 220ms fade overlay from Topbar & Settings, instant under Reduced Motion',
       (WidgetTester tester) async {
     tester.view.physicalSize = const Size(1440, 900);
     tester.view.devicePixelRatio = 1.0;
@@ -270,97 +272,56 @@ void main() {
     );
     await tester.pump();
 
+    final overlay = find.byKey(CircularThemeReveal.fadeOverlayKey);
     expect(controller.isDarkMode.value, true);
     expect(
       tester.widget<Scaffold>(find.byType(Scaffold)).backgroundColor,
       AppPalette.dark.pageBg,
     );
+    expect(overlay, findsNothing);
 
-    // 1. Tap Topbar theme toggle button -> triggers 550ms Feathered ShaderMask reveal
-    final toggleBtn = find.byIcon(Icons.light_mode_outlined);
-    expect(toggleBtn, findsOneWidget);
-    await tester.tap(toggleBtn);
-
-    // Allow endOfFrame + toImage() to resolve on raster thread
-    await tester.runAsync(() async {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-    });
+    // 1. Topbar toggle -> theme applied immediately, 220ms fade overlay runs then disappears
+    await tester.tap(find.byIcon(Icons.light_mode_outlined));
     await tester.pump();
-    await tester.runAsync(() async {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-    });
-    await tester.pump();
-
-    // Underlying theme snaps instantaneously to Light Mode while ShaderMask feathered overlay animates
     expect(controller.isDarkMode.value, false);
     expect(
       tester.widget<Scaffold>(find.byType(Scaffold)).backgroundColor,
       AppPalette.light.pageBg,
     );
-    expect(find.byType(CircularThemeReveal), findsOneWidget);
-    expect(
-      find.descendant(
-        of: find.byType(CircularThemeReveal),
-        matching: find.byType(ShaderMask),
-      ),
-      findsOneWidget,
-    );
-
-    // Mid-flight at 240ms: ShaderMask overlay still active; completes cleanly after 550ms
-    await tester.pump(const Duration(milliseconds: 240));
-    expect(
-      find.descendant(
-        of: find.byType(CircularThemeReveal),
-        matching: find.byType(ShaderMask),
-      ),
-      findsOneWidget,
-    );
-    await tester.pump(const Duration(milliseconds: 360));
+    expect(overlay, findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(overlay, findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 160));
     await tester.pump();
-    expect(
-      find.descendant(
-        of: find.byType(CircularThemeReveal),
-        matching: find.byType(ShaderMask),
-      ),
-      findsNothing,
-    );
+    expect(overlay, findsNothing);
 
-    // 2. Open Settings tab -> verify 550ms copy & tap 'Tối (Dark)' card -> triggers Feathered Reveal
+    // 2. Settings copy updated (500ms, no feathered/550ms wording) & card tap switches theme
     controller.selectTab(DashboardNavTab.settings);
     await tester.pumpAndSettle();
-    expect(find.textContaining('550ms'), findsOneWidget);
+    expect(
+      find.text(
+        'Chuyển chủ đề sáng/tối dạng vòng tròn mượt (500ms) và tùy chỉnh mức độ chuyển động',
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('550ms'), findsNothing);
+    expect(find.textContaining('mép mờ'), findsNothing);
 
     await tester.tap(find.text('Tối (Dark)'));
-    await tester.runAsync(() async {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-    });
     await tester.pump();
-    await tester.runAsync(() async {
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-    });
-    await tester.pump();
-
     expect(controller.isDarkMode.value, true);
-    expect(
-      tester.widget<Scaffold>(find.byType(Scaffold)).backgroundColor,
-      AppPalette.dark.pageBg,
-    );
-    await tester.pump(const Duration(milliseconds: 600));
+    expect(overlay, findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 300));
     await tester.pump();
+    expect(overlay, findsNothing);
 
-    // 3. Reduced Motion enabled -> instant switch with ZERO ShaderMask overlay
+    // 3. Reduced Motion -> instant switch, no overlay at all
     controller.setReducedMotion(true);
     await tester.pump();
     await tester.tap(find.text('Sáng (Light)'));
     await tester.pump();
     expect(controller.isDarkMode.value, false);
-    expect(
-      find.descendant(
-        of: find.byType(CircularThemeReveal),
-        matching: find.byType(ShaderMask),
-      ),
-      findsNothing,
-    );
+    expect(overlay, findsNothing);
 
     if (Get.isRegistered<SignalRService>()) {
       await Get.find<SignalRService>().stopConnection();
@@ -368,4 +329,83 @@ void main() {
     controller.onClose();
     Get.reset();
   });
+
+  testWidgets(
+      'CircularThemeReveal uses CSS View Transitions clip-path circle (500ms, cubic-bezier(0.65,0,0.35,1)) from click origin',
+      (WidgetTester tester) async {
+    final fake = _FakeViewTransitionPlatform();
+    final key = GlobalKey<CircularThemeRevealState>();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: CircularThemeReveal(
+          key: key,
+          platform: fake,
+          child: const Scaffold(body: Text('content')),
+        ),
+      ),
+    );
+
+    var applied = 0;
+    final future = key.currentState!.switchTheme(
+      globalOrigin: const Offset(320, 140),
+      reducedMotion: false,
+      onApplyTheme: () => applied++,
+    );
+    for (var i = 0; i < 4; i++) {
+      await tester.pump();
+    }
+    await future;
+
+    expect(fake.calls, 1);
+    expect(fake.lastX, 320);
+    expect(fake.lastY, 140);
+    expect(fake.lastDurationMs, 500);
+    expect(fake.lastEasing, 'cubic-bezier(0.65, 0, 0.35, 1)');
+    expect(applied, 1);
+    // View Transitions path: no Flutter-side overlay at all
+    expect(find.byKey(CircularThemeReveal.fadeOverlayKey), findsNothing);
+
+    // Reduced Motion -> never calls the browser transition
+    final before = fake.calls;
+    final f2 = key.currentState!.switchTheme(
+      globalOrigin: const Offset(10, 10),
+      reducedMotion: true,
+      onApplyTheme: () => applied++,
+    );
+    await f2;
+    expect(fake.calls, before);
+    expect(applied, 2);
+  });
+}
+
+class _FakeViewTransitionPlatform implements BrowserPlatform {
+  int calls = 0;
+  double? lastX;
+  double? lastY;
+  int? lastDurationMs;
+  String? lastEasing;
+
+  @override
+  bool get supportsViewTransitions => true;
+
+  @override
+  Future<bool> runThemeViewTransition({
+    required double x,
+    required double y,
+    required Future<void> Function() applyTheme,
+    int durationMs = 500,
+    String easing = 'cubic-bezier(0.65, 0, 0.35, 1)',
+  }) async {
+    calls++;
+    lastX = x;
+    lastY = y;
+    lastDurationMs = durationMs;
+    lastEasing = easing;
+    await applyTheme();
+    return true;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

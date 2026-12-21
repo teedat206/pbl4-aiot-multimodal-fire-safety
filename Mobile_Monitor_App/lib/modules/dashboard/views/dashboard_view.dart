@@ -72,9 +72,6 @@ class _DashboardViewState extends State<DashboardView> {
     revealState.switchTheme(
       globalOrigin: _themeButtonGlobalCenter(),
       reducedMotion: reduced,
-      targetBgColor:
-          nextDark ? AppPalette.dark.pageBg : AppPalette.light.pageBg,
-      toDark: nextDark,
       onApplyTheme: apply,
     );
   }
@@ -178,8 +175,6 @@ class _DashboardViewState extends State<DashboardView> {
   Widget build(BuildContext context) {
     return CircularThemeReveal(
       key: _revealKey,
-      duration: CircularThemeReveal.defaultDuration,
-      featherWidth: CircularThemeReveal.defaultFeatherWidth,
       child: Obx(() {
         final isDark = controller.isDarkMode.value;
         final isKiosk = controller.isKioskMode.value;
@@ -1299,9 +1294,9 @@ class _AnimatedThemeToggleButtonState
               child: reduced
                   ? iconWidget
                   : AnimatedSwitcher(
-                      duration: CircularThemeReveal.defaultDuration,
-                      switchInCurve: CircularThemeReveal.revealCurve,
-                      switchOutCurve: Curves.easeInCubic,
+                      duration: CircularThemeReveal.transitionDuration,
+                      switchInCurve: Curves.easeInOutCubic,
+                      switchOutCurve: Curves.easeInOutCubic,
                       transitionBuilder: (child, animation) {
                         return FadeTransition(
                           opacity: animation,

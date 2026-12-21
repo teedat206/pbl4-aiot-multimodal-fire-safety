@@ -37,7 +37,70 @@
     html, body {
       font-family: 'Be Vietnam Pro', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
     }
+
+    /* Đổi Dark/Light bằng CSS View Transitions: tắt animation mặc định (cross-fade),
+       lớp "new" nằm trên và được clip-path: circle() sắc nét quét ra từ điểm click. */
+    ::view-transition-group(root) {
+      animation: none;
+    }
+    ::view-transition-old(root),
+    ::view-transition-new(root) {
+      animation: none;
+      mix-blend-mode: normal;
+    }
+    ::view-transition-new(root) {
+      z-index: 9999;
+    }
+    ::view-transition-old(root) {
+      z-index: 1;
+    }
   </style>
+  <script>
+    // Hỗ trợ View Transitions API (Chrome/Edge 111+, Safari 18+). Dart gọi qua dart:js_interop.
+    window.pbl4SupportsThemeTransition = function () {
+      return typeof document.startViewTransition === 'function';
+    };
+
+    // x, y: tọa độ click (CSS px). apply(): trả Promise hoàn tất sau khi Flutter vẽ xong theme mới.
+    // Resolve true khi transition kết thúc, false nếu không thể khởi chạy.
+    window.pbl4ThemeTransition = function (x, y, durationMs, easing, apply) {
+      return new Promise(function (resolve) {
+        var endRadius = Math.hypot(
+          Math.max(x, window.innerWidth - x),
+          Math.max(y, window.innerHeight - y)
+        );
+        var transition;
+        try {
+          transition = document.startViewTransition(function () {
+            return apply();
+          });
+        } catch (e) {
+          resolve(false);
+          return;
+        }
+        transition.ready.then(function () {
+          document.documentElement.animate(
+            {
+              clipPath: [
+                'circle(0px at ' + x + 'px ' + y + 'px)',
+                'circle(' + endRadius + 'px at ' + x + 'px ' + y + 'px)'
+              ]
+            },
+            {
+              duration: durationMs,
+              easing: easing,
+              fill: 'both',
+              pseudoElement: '::view-transition-new(root)'
+            }
+          );
+        }).catch(function () {});
+        transition.finished.then(
+          function () { resolve(true); },
+          function () { resolve(false); }
+        );
+      });
+    };
+  </script>
 
   <title>PBL4 Fire Safety Monitor</title>
   <link rel="manifest" href="manifest.json">

@@ -403,7 +403,7 @@ class _SettingsViewState extends State<SettingsView> {
             icon: Icons.palette_outlined,
             title: '2. Giao diện & Hiệu ứng',
             subtitle:
-                'Chuyển chủ đề sáng/tối mép mờ mềm 550ms và tùy chỉnh mức độ chuyển động (60fps).',
+                'Chuyển chủ đề sáng/tối dạng vòng tròn mượt (500ms) và tùy chỉnh mức độ chuyển động',
           ),
           const SizedBox(height: 14),
 
@@ -434,8 +434,6 @@ class _SettingsViewState extends State<SettingsView> {
                       reveal.switchTheme(
                         globalOrigin: origin,
                         reducedMotion: reduced,
-                        targetBgColor: AppPalette.dark.pageBg,
-                        toDark: true,
                         onApplyTheme: () => ctrl.setDarkMode(true),
                       );
                     }
@@ -459,8 +457,6 @@ class _SettingsViewState extends State<SettingsView> {
                       reveal.switchTheme(
                         globalOrigin: origin,
                         reducedMotion: reduced,
-                        targetBgColor: AppPalette.light.pageBg,
-                        toDark: false,
                         onApplyTheme: () => ctrl.setDarkMode(false),
                       );
                     }

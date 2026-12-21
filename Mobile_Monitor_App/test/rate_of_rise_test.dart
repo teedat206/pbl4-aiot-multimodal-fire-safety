@@ -61,6 +61,19 @@ class _FakeBrowserPlatform implements BrowserPlatform {
 
   @override
   void openUrl(String url, {bool download = false, String? fileName}) {}
+
+  @override
+  bool get supportsViewTransitions => false;
+
+  @override
+  Future<bool> runThemeViewTransition({
+    required double x,
+    required double y,
+    required Future<void> Function() applyTheme,
+    int durationMs = 500,
+    String easing = 'cubic-bezier(0.65, 0, 0.35, 1)',
+  }) async =>
+      false;
 }
 
 void main() {
