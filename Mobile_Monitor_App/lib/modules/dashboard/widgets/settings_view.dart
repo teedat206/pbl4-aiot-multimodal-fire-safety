@@ -54,7 +54,8 @@ class _SettingsViewState extends State<SettingsView> {
   @override
   Widget build(BuildContext context) {
     return Obx(() {
-      final reduced = widget.controller.reducedMotion.value;
+      final reduced = widget.controller.reducedMotion.value ||
+          MediaQuery.disableAnimationsOf(context);
 
       return SingleChildScrollView(
         padding: const EdgeInsets.all(20),

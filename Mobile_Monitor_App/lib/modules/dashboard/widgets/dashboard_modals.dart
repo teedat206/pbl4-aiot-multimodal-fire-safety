@@ -16,12 +16,14 @@ class DashboardModals {
     required WidgetBuilder builder,
   }) {
     final p = context.palette;
+    final effectiveReduced =
+        reducedMotion || MediaQuery.disableAnimationsOf(context);
     return showGeneralDialog<void>(
       context: context,
       barrierDismissible: true,
       barrierLabel: 'Đóng hộp thoại',
       barrierColor: p.modalScrim,
-      transitionDuration: reducedMotion
+      transitionDuration: effectiveReduced
           ? Duration.zero
           : const Duration(milliseconds: 200),
       pageBuilder: (ctx, _, __) => SafeArea(
@@ -36,7 +38,7 @@ class DashboardModals {
         ),
       ),
       transitionBuilder: (ctx, animation, _, child) {
-        if (reducedMotion) return child;
+        if (effectiveReduced) return child;
         final curved = CurvedAnimation(
           parent: animation,
           curve: Curves.easeOutCubic,
@@ -853,6 +855,18 @@ class DashboardModals {
     );
   }
 
+  /// Dialog đổi nhanh Server URL (Cloudflare Tunnel / LAN / Localhost), lưu localStorage & kết nối lại ngay (D2)
+  static void showQuickServerUrlModal(
+    BuildContext context, {
+    required DashboardController controller,
+  }) {
+    _showExecutiveDialog(
+      context,
+      reducedMotion: controller.reducedMotion.value,
+      builder: (ctx) => _QuickServerUrlDialog(controller: controller),
+    );
+  }
+
   static Widget _miniStat(BuildContext context, String label, String value) {
     final p = context.palette;
     return Column(
@@ -901,6 +915,195 @@ class DashboardModals {
           style: AppTextStyles.sans(fontSize: 11, color: p.textSecondary),
         ),
       ],
+    );
+  }
+}
+
+class _QuickServerUrlDialog extends StatefulWidget {
+  final DashboardController controller;
+
+  const _QuickServerUrlDialog({required this.controller});
+
+  @override
+  State<_QuickServerUrlDialog> createState() => _QuickServerUrlDialogState();
+}
+
+class _QuickServerUrlDialogState extends State<_QuickServerUrlDialog> {
+  late final TextEditingController _urlCtrl;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _urlCtrl = TextEditingController(text: widget.controller.serverHost.value);
+  }
+
+  @override
+  void dispose() {
+    _urlCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      await widget.controller.updateServerHost(_urlCtrl.text.trim());
+      if (mounted) {
+        widget.controller.showShortcutToast('Đã cập nhật & đang kết nối lại');
+        Navigator.of(context).pop();
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final reduced = widget.controller.reducedMotion.value ||
+        MediaQuery.disableAnimationsOf(context);
+
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 500),
+      decoration: BoxDecoration(
+        gradient: p.cardGradient,
+        borderRadius: BorderRadius.circular(AppRadius.modal),
+        border: Border.all(color: p.borderHover),
+        boxShadow: p.modalShadow,
+      ),
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: p.accent.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(AppRadius.md),
+                  border: Border.all(color: p.accent.withValues(alpha: 0.30)),
+                ),
+                child: Icon(Icons.link_rounded, size: 17, color: p.accent),
+              ),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Cấu hình Server URL',
+                      style: AppTextStyles.modalTitle(
+                        color: p.textPrimary,
+                        fontSize: 15.5,
+                      ),
+                    ),
+                    Text(
+                      'Dán link trycloudflare.com hoặc địa chỉ LAN — tự lưu vào trình duyệt.',
+                      style: AppTextStyles.subtitle(
+                        fontSize: 11.5,
+                        color: p.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              EnterpriseIconButton(
+                icon: Icons.close_rounded,
+                tooltip: 'Đóng',
+                reducedMotion: reduced,
+                onTap: () => Navigator.of(context).pop(),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            controller: _urlCtrl,
+            autofocus: true,
+            onSubmitted: (_) => _submit(),
+            style: AppTextStyles.mono(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w500,
+              color: p.textPrimary,
+            ),
+            decoration: InputDecoration(
+              hintText: 'https://your-tunnel.trycloudflare.com',
+              hintStyle: AppTextStyles.mono(
+                fontSize: 12,
+                color: p.textMuted,
+              ),
+              filled: true,
+              fillColor: p.subtleSurface,
+              contentPadding:
+                  const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AppRadius.md),
+                borderSide: BorderSide(color: p.border),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AppRadius.md),
+                borderSide: BorderSide(color: p.border),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AppRadius.md),
+                borderSide: BorderSide(color: p.accent, width: 1.4),
+              ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              EnterpriseButton(
+                label: 'Localhost :5122',
+                variant: EnterpriseButtonVariant.ghost,
+                compact: true,
+                reducedMotion: reduced,
+                onTap: () => _urlCtrl.text = 'http://localhost:5122',
+              ),
+              EnterpriseButton(
+                label: 'LAN',
+                variant: EnterpriseButtonVariant.ghost,
+                compact: true,
+                reducedMotion: reduced,
+                onTap: () =>
+                    _urlCtrl.text = 'http://${AppConstants.defaultLanHost}:5122',
+              ),
+              EnterpriseButton(
+                label: 'Cloudflare Tunnel',
+                variant: EnterpriseButtonVariant.ghost,
+                compact: true,
+                reducedMotion: reduced,
+                onTap: () =>
+                    _urlCtrl.text = 'https://your-tunnel.trycloudflare.com',
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              EnterpriseButton(
+                label: 'Hủy',
+                variant: EnterpriseButtonVariant.secondary,
+                reducedMotion: reduced,
+                onTap: () => Navigator.of(context).pop(),
+              ),
+              const SizedBox(width: 8),
+              EnterpriseButton(
+                label: _saving ? 'Đang kết nối...' : 'Lưu & Kết nối lại',
+                icon: Icons.check_rounded,
+                variant: EnterpriseButtonVariant.primary,
+                reducedMotion: reduced,
+                onTap: _saving ? null : _submit,
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }

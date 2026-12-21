@@ -13,6 +13,8 @@ import '../../../core/constants/app_constants.dart';
 import '../../../core/services/app_settings_storage.dart';
 import '../../../core/services/browser_alert_manager.dart';
 import '../../../core/services/browser_bridge.dart';
+import '../../../services/alert_log_processor.dart';
+import '../../../services/freshness_and_escalation.dart';
 import '../../../services/rate_of_rise_calculator.dart';
 
 enum MetricType { all, temp, gas, smoke, co }
@@ -257,6 +259,143 @@ class DashboardController extends GetxController {
   final shortcutToastText = RxnString();
   Timer? _toastTimer;
 
+  // ─── D1: Data Freshness (Độ trễ gói tin theo giây) ───────────────
+  final lastPacketReceivedAt = Rxn<DateTime>();
+  final dataAgeSeconds = 0.obs;
+  final isDataStale = false.obs;
+  Timer? _freshnessTimer;
+
+  /// Nhãn độ trễ hiển thị trên Topbar (`Cập nhật Xs trước` / `Dữ liệu cũ Xs trước`).
+  String get dataFreshnessLabel {
+    final info = DataFreshnessCalculator.evaluate(
+      hasData: hasData,
+      lastReceivedAt: lastPacketReceivedAt.value,
+      now: lastPacketReceivedAt.value
+          ?.add(Duration(seconds: dataAgeSeconds.value)),
+    );
+    return info.label;
+  }
+
+  // ─── B1: Escalation T3/T4 (Viền đỏ màn hình + Toast) ─────────────
+  final EscalationDetector _escalationDetector = EscalationDetector();
+  final activeEscalationToast = RxnString();
+  final escalationTriggerCounter = 0.obs;
+  Timer? _escalationToastTimer;
+
+  // ─── A4 & B5: Lọc, Tìm kiếm, Ghim & Gộp log theo phút ────────────
+  final pinnedEvents = <DashboardEventItem>[].obs;
+  final alertLevelFilter = RxnInt(); // null = Tất cả, 0..4
+  final alertSourceFilter = AlertSourceFilter.all.obs;
+  final alertTimeRangeFilter = AlertTimeRangeFilter.all.obs;
+  final alertSearchQuery = ''.obs;
+  final expandedGroupKeys = <String>{}.obs;
+
+  bool get hasActiveAlertFilters =>
+      alertLevelFilter.value != null ||
+      alertSourceFilter.value != AlertSourceFilter.all ||
+      alertTimeRangeFilter.value != AlertTimeRangeFilter.all ||
+      alertSearchQuery.value.trim().isNotEmpty;
+
+  bool isEventPinned(String id) => pinnedEvents.any((e) => e.id == id);
+
+  void togglePinEvent(DashboardEventItem item) {
+    final idx = pinnedEvents.indexWhere((e) => e.id == item.id);
+    if (idx >= 0) {
+      pinnedEvents.removeAt(idx);
+    } else {
+      pinnedEvents.insert(0, item);
+    }
+  }
+
+  void setAlertLevelFilter(int? level) => alertLevelFilter.value = level;
+  void setAlertSourceFilter(AlertSourceFilter src) =>
+      alertSourceFilter.value = src;
+  void setAlertTimeRangeFilter(AlertTimeRangeFilter range) =>
+      alertTimeRangeFilter.value = range;
+  void setAlertSearchQuery(String query) => alertSearchQuery.value = query;
+
+  void clearAlertFilters() {
+    alertLevelFilter.value = null;
+    alertSourceFilter.value = AlertSourceFilter.all;
+    alertTimeRangeFilter.value = AlertTimeRangeFilter.all;
+    alertSearchQuery.value = '';
+  }
+
+  void toggleGroupExpanded(String groupKey) {
+    if (expandedGroupKeys.contains(groupKey)) {
+      expandedGroupKeys.remove(groupKey);
+    } else {
+      expandedGroupKeys.add(groupKey);
+    }
+  }
+
+  /// Danh sách sự kiện đã lọc (A4) & gộp trùng theo phút, ghim luôn ở đầu (B5).
+  List<GroupedAlertLog> get filteredGroupedAlertLogs {
+    final level = alertLevelFilter.value;
+    final src = alertSourceFilter.value;
+    final range = alertTimeRangeFilter.value;
+    final query = alertSearchQuery.value;
+
+    final filteredPinned = AlertLogProcessor.filterEvents(
+      events: pinnedEvents.toList(),
+      levelFilter: level,
+      sourceFilter: src,
+      timeRangeFilter: range,
+      query: query,
+    );
+    final filteredRegular = AlertLogProcessor.filterEvents(
+      events: eventLogs.toList(),
+      levelFilter: level,
+      sourceFilter: src,
+      timeRangeFilter: range,
+      query: query,
+    );
+    return AlertLogProcessor.buildGroupedLogs(
+      pinnedFiltered: filteredPinned,
+      regularFiltered: filteredRegular,
+    );
+  }
+
+  /// Tổng số sự kiện khớp bộ lọc hiện tại (đếm cả sự kiện bên trong nhóm gộp).
+  int get filteredAlertEventCount => filteredGroupedAlertLogs.fold<int>(
+        0,
+        (sum, group) => sum + group.count,
+      );
+
+  /// Tổng số sự kiện đang lưu (bao gồm các sự kiện đã ghim không bị trôi khỏi danh sách 50).
+  int get totalStoredAlertCount {
+    final ids = <String>{
+      for (final e in pinnedEvents) e.id,
+      for (final e in eventLogs) e.id,
+    };
+    return ids.length;
+  }
+
+  /// Ảnh snapshot mới nhất cho thẻ AI Vision (C1) — Backend/AI Server đã vẽ sẵn bbox trên ảnh.
+  ({String? url, Uint8List? bytes, String title}) get latestVisionSnapshot {
+    final liveBytes = snapshotBytes.value;
+    final liveUrl = AppConstants.resolveSnapshotUrl(telemetrySnapshotUrl.value);
+    if ((liveBytes != null && liveBytes.isNotEmpty) ||
+        (liveUrl != null && liveUrl.isNotEmpty)) {
+      return (
+        url: liveUrl,
+        bytes: liveBytes,
+        title: 'AI Vision · $lastUpdatedText',
+      );
+    }
+    for (final item in snapshotHistory) {
+      if (item.hasImage) {
+        return (
+          url: AppConstants.resolveSnapshotUrl(item.snapshotUrl),
+          bytes: item.snapshotBytes,
+          title:
+              'Snapshot ${formatHms(item.timestamp)} · ${item.source}',
+        );
+      }
+    }
+    return (url: null, bytes: null, title: 'AI Vision');
+  }
+
   // ─── Health Check State (Cài đặt -> Kiểm tra kết nối) ────────────
   final isCheckingHealth = false.obs;
   final healthCheckResult = RxnString();
@@ -292,11 +431,20 @@ class DashboardController extends GetxController {
   bool _isDisposed = false;
   final Random _random = Random();
   final _fallbackConnected = false.obs;
+  final _fallbackReconnecting = false.obs;
+  final _fallbackCountdown = 0.obs;
+  final _fallbackAttemptCount = 0.obs;
   final _fallbackAlerts = <AlertLogModel>[].obs;
   final _fallbackError = RxnString();
 
   // ─── Connection, alerts & alarm status ──────────────────────────
   RxBool get isConnected => _signalRService?.isConnected ?? _fallbackConnected;
+  RxBool get isReconnecting =>
+      _signalRService?.isReconnecting ?? _fallbackReconnecting;
+  RxInt get reconnectCountdownSec =>
+      _signalRService?.reconnectCountdownSec ?? _fallbackCountdown;
+  RxInt get reconnectAttemptCount =>
+      _signalRService?.reconnectAttemptCount ?? _fallbackAttemptCount;
   RxList<AlertLogModel> get recentAlerts =>
       _signalRService?.recentAlerts ?? _fallbackAlerts;
   RxnString get connectionError =>
@@ -476,10 +624,76 @@ class DashboardController extends GetxController {
 
   void clearTemporaryLogs() {
     eventLogs.clear();
+    pinnedEvents.clear();
     snapshotHistory.clear();
     incidents.clear();
     _pausedIncidents.clear();
+    expandedGroupKeys.clear();
     latestAlertHighlightId.value = null;
+  }
+
+  /// Thử kết nối lại ngay lập tức (hủy đếm ngược backoff hiện tại - D2).
+  Future<void> retryConnectionNow() async {
+    await _signalRService?.retryNow();
+    await _fetchThresholdsFromBackend();
+    await _prefetchInitialTelemetry();
+  }
+
+  void _markPacketReceived([DateTime? receivedAt]) {
+    final now = receivedAt ?? DateTime.now();
+    lastPacketReceivedAt.value = now;
+    dataAgeSeconds.value = 0;
+    isDataStale.value = false;
+    _ensureFreshnessTimer();
+  }
+
+  void _ensureFreshnessTimer() {
+    if (_isDisposed || _freshnessTimer != null) return;
+    _freshnessTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (_isDisposed) return;
+      refreshDataFreshness();
+    });
+  }
+
+  void _stopFreshnessTimer() {
+    _freshnessTimer?.cancel();
+    _freshnessTimer = null;
+    lastPacketReceivedAt.value = null;
+    dataAgeSeconds.value = 0;
+    isDataStale.value = false;
+  }
+
+  /// Cập nhật bộ đếm độ trễ dữ liệu (D1) — có thể gọi trực tiếp từ unit test với `now` giả lập.
+  void refreshDataFreshness({DateTime? now}) {
+    final info = DataFreshnessCalculator.evaluate(
+      hasData: hasData,
+      lastReceivedAt: lastPacketReceivedAt.value,
+      now: now,
+    );
+    dataAgeSeconds.value = info.ageSeconds;
+    isDataStale.value = info.isStale;
+  }
+
+  void _evaluateEscalation({
+    required int level,
+    DateTime? at,
+    bool suppressVisual = false,
+  }) {
+    final ev = _escalationDetector.evaluate(
+      hasData: hasData,
+      level: level,
+      at: at,
+    );
+    if (ev == null || suppressVisual) return;
+    escalationTriggerCounter.value++;
+    _escalationToastTimer?.cancel();
+    activeEscalationToast.value = ev.toastMessage;
+    if (_isDisposed) return;
+    _escalationToastTimer = Timer(const Duration(seconds: 4), () {
+      if (!_isDisposed) {
+        activeEscalationToast.value = null;
+      }
+    });
   }
 
   Future<void> runHealthCheck() async {
@@ -625,6 +839,10 @@ class DashboardController extends GetxController {
     _mockTimer = null;
     _toastTimer?.cancel();
     _toastTimer = null;
+    _freshnessTimer?.cancel();
+    _freshnessTimer = null;
+    _escalationToastTimer?.cancel();
+    _escalationToastTimer = null;
     _unsubscribeFullscreen?.call();
     _unsubscribeFullscreen = null;
     _browserAlerts.dispose();
@@ -723,6 +941,10 @@ class DashboardController extends GetxController {
     setChartPaused(false);
     _resetRateOfRise();
     _browserAlerts.reset();
+    _escalationDetector.reset();
+    _escalationToastTimer?.cancel();
+    activeEscalationToast.value = null;
+    _stopFreshnessTimer();
     tempChartData.clear();
     humidityChartData.clear();
     gasChartData.clear();
@@ -733,6 +955,7 @@ class DashboardController extends GetxController {
     eventLogs.clear();
     snapshotHistory.clear();
     incidents.clear();
+    expandedGroupKeys.clear();
     temperature.value = 0.0;
     humidity.value = 0.0;
     gasLevel.value = 0.0;
@@ -755,6 +978,9 @@ class DashboardController extends GetxController {
     setChartPaused(false);
     _resetRateOfRise();
     _browserAlerts.reset();
+    _escalationDetector.reset();
+    _escalationToastTimer?.cancel();
+    activeEscalationToast.value = null;
     tempChartData.clear();
     humidityChartData.clear();
     gasChartData.clear();
@@ -765,6 +991,7 @@ class DashboardController extends GetxController {
     eventLogs.clear();
     snapshotHistory.clear();
     incidents.clear();
+    expandedGroupKeys.clear();
     _timeCounter = 0;
   }
 
@@ -791,13 +1018,16 @@ class DashboardController extends GetxController {
     hasLiveSignal.value = true;
     _resetSeriesForLiveData();
     for (final item in records) {
-      applyTelemetry(item);
+      applyTelemetry(item, isHistoricalPrefetch: true);
     }
   }
 
   /// Cập nhật dữ liệu cảm biến + AI Vision và đẩy vào các hàng đợi FIFO (tối đa 60 điểm)
   /// đồng bộ hoàn toàn với `lastUpdatedAt` trong cùng một chu kỳ.
-  void applyTelemetry(TelemetryModel telemetry) {
+  void applyTelemetry(
+    TelemetryModel telemetry, {
+    bool isHistoricalPrefetch = false,
+  }) {
     // Ưu tiên timestamp đã parse từ payload Backend (UTC -> local UTC+7);
     // chỉ fallback sang DateTime.now() khi payload thiếu hoặc lỗi định dạng.
     final DateTime ts = (telemetry.timestampUtc ?? DateTime.now()).toLocal();
@@ -876,6 +1106,12 @@ class DashboardController extends GetxController {
     );
     _recordRateSample(ts, telemetry.temp, telemetry.gas);
     lastUpdatedAt.value = ts;
+    _markPacketReceived();
+    _evaluateEscalation(
+      level: currentAiClass.value,
+      at: ts,
+      suppressVisual: isHistoricalPrefetch,
+    );
 
     // Ghi nhận mốc sự cố T2–T4 cho Incident Markers trên biểu đồ tổng hợp
     if (currentAiClass.value >= 2) {
@@ -1268,6 +1504,12 @@ class DashboardController extends GetxController {
       ),
     ]);
     _syncBrowserAlerts(eventTime: now);
+    _markPacketReceived(now);
+    _evaluateEscalation(
+      level: currentAiClass.value,
+      at: now,
+      suppressVisual: true,
+    );
 
     final tSnap1 = now.subtract(const Duration(minutes: 2, seconds: 22));
     final tSnap2 = now.subtract(const Duration(minutes: 9, seconds: 49));
@@ -1415,6 +1657,8 @@ class DashboardController extends GetxController {
     );
     _recordRateSample(tickTime, temperature.value, gasLevel.value);
     lastUpdatedAt.value = tickTime;
+    _markPacketReceived();
+    _evaluateEscalation(level: currentAiClass.value, at: tickTime);
     _syncBrowserAlerts(eventTime: tickTime);
 
     _scheduleNextMockTick();

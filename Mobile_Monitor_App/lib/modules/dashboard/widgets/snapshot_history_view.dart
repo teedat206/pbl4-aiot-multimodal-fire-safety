@@ -41,7 +41,8 @@ class _SnapshotHistoryViewState extends State<SnapshotHistoryView> {
   Widget build(BuildContext context) {
     return Obx(() {
       final p = context.palette;
-      final reduced = widget.controller.reducedMotion.value;
+      final reduced = widget.controller.reducedMotion.value ||
+          MediaQuery.disableAnimationsOf(context);
       final allItems = widget.controller.snapshotHistory.toList();
       final items = _filterLevel == null
           ? allItems

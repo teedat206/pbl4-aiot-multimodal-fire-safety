@@ -2,13 +2,14 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../services/alert_log_processor.dart';
 import '../controllers/dashboard_controller.dart';
 import 'dashboard_modals.dart';
 import 'enterprise_controls.dart';
 
 /// Biểu đồ tổng hợp (3 đường cảm biến thật: Nhiệt độ, Độ ẩm, Khí Gas/Khói + Trạng thái 0–4)
-/// với bộ lọc dạng Segmented Control / Flat Tab có vạch chỉ báo 2px trượt mượt.
-class CombinedChartCard extends StatelessWidget {
+/// với bộ lọc kênh gạch chân 2px, dải vùng ngưỡng (B2) và crosshair đồng bộ dọc theo trục thời gian.
+class CombinedChartCard extends StatefulWidget {
   final DashboardController controller;
   final bool fillHeight;
 
@@ -19,10 +20,27 @@ class CombinedChartCard extends StatelessWidget {
   });
 
   @override
+  State<CombinedChartCard> createState() => _CombinedChartCardState();
+}
+
+class _CombinedChartCardState extends State<CombinedChartCard> {
+  int? _hoveredSpotIndex;
+
+  void _setCrosshair(int? idx) {
+    if (_hoveredSpotIndex == idx) return;
+    setState(() => _hoveredSpotIndex = idx);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final controller = widget.controller;
+    final fillHeight = widget.fillHeight;
+
     return Obx(() {
       final p = context.palette;
-      final reduced = controller.reducedMotion.value;
+      final reduced = controller.reducedMotion.value ||
+          MediaQuery.disableAnimationsOf(context);
+      final connected = controller.isConnected.value;
       final showTemp = controller.showTempSeries.value;
       final showHum = controller.showHumiditySeries.value;
       final showGas = controller.showGasSeries.value;
@@ -120,27 +138,118 @@ class CombinedChartCard extends StatelessWidget {
         }
       }
 
-      final List<VerticalLine> incidentVerticalLines = pinnedIncidents.map((m) {
-        final tier = RiskTierInfo.fromLevel(m.record.level);
-        return VerticalLine(
-          x: m.xValue,
-          color: tier.accentColor.withValues(alpha: 0.55),
-          strokeWidth: 1.15,
-          dashArray: [3, 3],
-        );
-      }).toList();
+      final List<VerticalLine> incidentVerticalLines = [
+        ...pinnedIncidents.map((m) {
+          final tier = RiskTierInfo.fromLevel(m.record.level);
+          return VerticalLine(
+            x: m.xValue,
+            color: tier.accentColor.withValues(alpha: 0.55),
+            strokeWidth: 1.15,
+            dashArray: [3, 3],
+          );
+        }),
+        if (_hoveredSpotIndex != null &&
+            _hoveredSpotIndex! >= 0 &&
+            _hoveredSpotIndex! <= maxX)
+          VerticalLine(
+            x: _hoveredSpotIndex!.toDouble(),
+            color: p.textSecondary.withValues(alpha: 0.45),
+            strokeWidth: 1.0,
+            dashArray: [3, 3],
+          ),
+      ];
+
+      // B2: Đường ngưỡng & dải vùng màu rất mờ theo đúng ngưỡng đồng bộ từ Backend/Config
+      final double tempThrC = controller.tempThresholdC.value;
+      final double gasThrPpm = controller.gasThresholdPpm.value;
+      final double tempThrPct = (tempThrC / 60.0 * 100.0).clamp(0.0, 100.0);
+      final double gasThrPct =
+          (gasThrPpm / gasScaleMax * 100.0).clamp(0.0, 100.0);
+
+      final List<HorizontalLine> thresholdHorizontalLines = [
+        if (showTemp)
+          HorizontalLine(
+            y: tempThrPct,
+            color: AppColors.tempColor.withValues(alpha: 0.52),
+            strokeWidth: 1.0,
+            dashArray: [5, 4],
+            label: HorizontalLineLabel(
+              show: true,
+              alignment: Alignment.topLeft,
+              padding: const EdgeInsets.only(left: 4, bottom: 1),
+              style: AppTextStyles.sans(
+                fontSize: 9,
+                fontWeight: FontWeight.w600,
+                color: AppColors.tempColor.withValues(alpha: 0.88),
+                tabularFigures: true,
+              ),
+              labelResolver: (_) => 'Nhiệt ≥ ${tempThrC.toInt()} °C',
+            ),
+          ),
+        if (showGas)
+          HorizontalLine(
+            y: gasThrPct,
+            color: AppColors.gasColor.withValues(alpha: 0.52),
+            strokeWidth: 1.0,
+            dashArray: [5, 4],
+            label: HorizontalLineLabel(
+              show: true,
+              alignment: Alignment.topRight,
+              padding: const EdgeInsets.only(right: 4, bottom: 1),
+              style: AppTextStyles.sans(
+                fontSize: 9,
+                fontWeight: FontWeight.w600,
+                color: AppColors.gasColor.withValues(alpha: 0.88),
+                tabularFigures: true,
+              ),
+              labelResolver: (_) => 'Gas ≥ ${gasThrPpm.toInt()} ppm',
+            ),
+          ),
+      ];
+
+      final double bandAlpha = p.isDark ? 0.055 : 0.045;
+      final List<HorizontalRangeAnnotation> thresholdBands = [
+        if (showTemp && tempThrPct < 100.0)
+          HorizontalRangeAnnotation(
+            y1: tempThrPct,
+            y2: 100.0,
+            color: AppColors.tempColor.withValues(alpha: bandAlpha),
+          ),
+        if (showGas && gasThrPct < 100.0)
+          HorizontalRangeAnnotation(
+            y1: gasThrPct,
+            y2: 100.0,
+            color: AppColors.gasColor.withValues(alpha: bandAlpha),
+          ),
+      ];
 
       final Widget normalizedChart = RepaintBoundary(
-        child: LineChart(
-          LineChartData(
-            minX: minX,
-            maxX: maxX,
-            minY: 0,
-            maxY: 100,
-            clipData: const FlClipData.all(),
-            lineTouchData: LineTouchData(
-              enabled: true,
-              handleBuiltInTouches: true,
+        child: MouseRegion(
+          onExit: (_) => _setCrosshair(null),
+          child: LineChart(
+            LineChartData(
+              minX: minX,
+              maxX: maxX,
+              minY: 0,
+              maxY: 100,
+              clipData: const FlClipData.all(),
+              rangeAnnotations: RangeAnnotations(
+                horizontalRangeAnnotations: thresholdBands,
+              ),
+              lineTouchData: LineTouchData(
+                enabled: true,
+                handleBuiltInTouches: true,
+                touchCallback: (event, response) {
+                  if (event is FlPointerExitEvent ||
+                      event is FlPanEndEvent ||
+                      response == null ||
+                      response.lineBarSpots == null ||
+                      response.lineBarSpots!.isEmpty) {
+                    if (event is FlPointerExitEvent) _setCrosshair(null);
+                    return;
+                  }
+                  _setCrosshair(response.lineBarSpots!.first.spotIndex);
+                },
               getTouchedSpotIndicator: (barData, spotIndexes) => spotIndexes
                   .map(
                     (_) => TouchedSpotIndicatorData(
@@ -258,25 +367,40 @@ class CombinedChartCard extends StatelessWidget {
             ),
             borderData: FlBorderData(show: false),
             extraLinesData: ExtraLinesData(
+              horizontalLines: thresholdHorizontalLines,
               verticalLines: incidentVerticalLines,
             ),
             lineBarsData: normalizedLines,
           ),
           duration: Duration.zero,
         ),
+      ),
       );
 
       final Widget statusChart = RepaintBoundary(
-        child: LineChart(
-          LineChartData(
-            minX: minX,
-            maxX: maxX,
-            minY: 0,
-            maxY: 4,
-            clipData: const FlClipData.all(),
-            lineTouchData: LineTouchData(
-              enabled: true,
-              handleBuiltInTouches: true,
+        child: MouseRegion(
+          onExit: (_) => _setCrosshair(null),
+          child: LineChart(
+            LineChartData(
+              minX: minX,
+              maxX: maxX,
+              minY: 0,
+              maxY: 4,
+              clipData: const FlClipData.all(),
+              lineTouchData: LineTouchData(
+                enabled: true,
+                handleBuiltInTouches: true,
+                touchCallback: (event, response) {
+                  if (event is FlPointerExitEvent ||
+                      event is FlPanEndEvent ||
+                      response == null ||
+                      response.lineBarSpots == null ||
+                      response.lineBarSpots!.isEmpty) {
+                    if (event is FlPointerExitEvent) _setCrosshair(null);
+                    return;
+                  }
+                  _setCrosshair(response.lineBarSpots!.first.spotIndex);
+                },
               touchTooltipData: LineTouchTooltipData(
                 getTooltipColor: (_) => p.tooltipBg,
                 tooltipRoundedRadius: 8,
@@ -416,6 +540,7 @@ class CombinedChartCard extends StatelessWidget {
           ),
           duration: Duration.zero,
         ),
+      ),
       );
 
       return ExecutiveCard(
@@ -550,11 +675,21 @@ class CombinedChartCard extends StatelessWidget {
 
             if (timestamps.isEmpty) ...[
               if (fillHeight)
-                Expanded(child: _buildShimmerChart(context, reduced))
+                Expanded(
+                  child: _buildEmptyOrWaitingChart(
+                    context,
+                    connected: connected,
+                    reduced: reduced,
+                  ),
+                )
               else
                 SizedBox(
                   height: 200,
-                  child: _buildShimmerChart(context, reduced),
+                  child: _buildEmptyOrWaitingChart(
+                    context,
+                    connected: connected,
+                    reduced: reduced,
+                  ),
                 ),
             ] else ...[
               if (pinnedIncidents.isNotEmpty) ...[
@@ -586,29 +721,69 @@ class CombinedChartCard extends StatelessWidget {
     });
   }
 
-  Widget _buildShimmerChart(BuildContext context, bool reduced) {
+  Widget _buildEmptyOrWaitingChart(
+    BuildContext context, {
+    required bool connected,
+    required bool reduced,
+  }) {
     final p = context.palette;
+    if (connected) {
+      return Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: p.subtleSurface.withValues(alpha: 0.55),
+          borderRadius: BorderRadius.circular(AppRadius.md),
+          border: Border.all(color: p.border),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            ShimmerBox(height: 12, radius: 5, reducedMotion: reduced),
+            const SizedBox(height: 10),
+            ShimmerBox(height: 12, radius: 5, reducedMotion: reduced),
+            const SizedBox(height: 12),
+            Text(
+              'Đã kết nối Backend — đang chờ gói telemetry đầu tiên (UTC+7)',
+              style: AppTextStyles.subtitle(fontSize: 11.5, color: p.textSecondary),
+            ),
+          ],
+        ),
+      );
+    }
+
+    // C4: Empty state tối giản khi chưa kết nối (không shimmer vô tận)
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: p.subtleSurface.withValues(alpha: 0.55),
+        color: p.subtleSurface.withValues(alpha: 0.45),
         borderRadius: BorderRadius.circular(AppRadius.md),
         border: Border.all(color: p.border),
       ),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          ShimmerBox(height: 14, radius: 5, reducedMotion: reduced),
-          const SizedBox(height: 12),
-          ShimmerBox(height: 14, radius: 5, reducedMotion: reduced),
-          const SizedBox(height: 12),
-          ShimmerBox(height: 14, radius: 5, reducedMotion: reduced),
-          const SizedBox(height: 14),
-          Text(
-            'Đang chờ luồng dữ liệu thời gian thực (UTC+7)',
-            style: AppTextStyles.sans(fontSize: 11.5, color: p.textSecondary),
-          ),
-        ],
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.show_chart_rounded, size: 28, color: p.textMuted),
+            const SizedBox(height: 8),
+            Text(
+              'Chưa có dữ liệu biểu đồ thời gian thực',
+              style: AppTextStyles.sans(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: p.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 3),
+            Text(
+              'Kết nối Backend hoặc bật chế độ Demo để theo dõi biến thiên cảm biến.',
+              textAlign: TextAlign.center,
+              style: AppTextStyles.subtitle(
+                fontSize: 11,
+                color: p.textSecondary,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -807,9 +982,10 @@ class _IncidentMarkerPinState extends State<_IncidentMarkerPin> {
   }
 }
 
-/// Panel phải: Nhật ký cảnh báo thời gian thực (tối đa 50 mục)
-/// - Dòng mới trượt nhẹ và lóe nền ngữ nghĩa 1.2s rồi tắt dần
-/// - Nút `Xem ảnh` CHỈ hiển thị khi `level > 0` và có snapshot
+/// Panel phải: Nhật ký cảnh báo thời gian thực (tối đa 50 mục + ghim giữ cố định)
+/// - A4: Lọc theo cấp độ T0–T4 (gạch chân 2px, không chấm tròn), nguồn, khoảng giờ & tìm kiếm từ khóa
+/// - B5: Ghim / bỏ ghim sự kiện quan trọng lên đầu + gộp trùng theo phút (`×N`) bung/thu gọn
+/// - C4: Empty state tối giản khi chưa kết nối Backend
 class AlertLogsPanel extends StatefulWidget {
   final DashboardController controller;
   final bool fillHeight;
@@ -830,11 +1006,20 @@ class AlertLogsPanel extends StatefulWidget {
 
 class _AlertLogsPanelState extends State<AlertLogsPanel> {
   final ScrollController _scrollCtrl = ScrollController();
+  late final TextEditingController _searchCtrl;
   int _hoveredIndex = -1;
+
+  @override
+  void initState() {
+    super.initState();
+    _searchCtrl =
+        TextEditingController(text: widget.controller.alertSearchQuery.value);
+  }
 
   @override
   void dispose() {
     _scrollCtrl.dispose();
+    _searchCtrl.dispose();
     super.dispose();
   }
 
@@ -843,51 +1028,130 @@ class _AlertLogsPanelState extends State<AlertLogsPanel> {
     setState(() => _hoveredIndex = index);
   }
 
+  void _clearAllFilters() {
+    _searchCtrl.clear();
+    widget.controller.clearAlertFilters();
+  }
+
+  String _timeRangeLabel(AlertTimeRangeFilter range) {
+    switch (range) {
+      case AlertTimeRangeFilter.all:
+        return 'Mọi lúc';
+      case AlertTimeRangeFilter.last5m:
+        return '5 phút';
+      case AlertTimeRangeFilter.last15m:
+        return '15 phút';
+      case AlertTimeRangeFilter.last60m:
+        return '60 phút';
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
 
     return Obx(() {
       final p = context.palette;
-      final logs = controller.eventLogs;
+      final groupedLogs = controller.filteredGroupedAlertLogs;
+      final filteredCount = controller.filteredAlertEventCount;
+      final totalCount = controller.totalStoredAlertCount;
+      final hasFilters = controller.hasActiveAlertFilters;
+      final levelFilter = controller.alertLevelFilter.value;
+      final sourceFilter = controller.alertSourceFilter.value;
+      final timeFilter = controller.alertTimeRangeFilter.value;
+      final expandedKeys = controller.expandedGroupKeys;
       final highlightId = controller.latestAlertHighlightId.value;
-      final reduced = controller.reducedMotion.value;
+      final reduced = controller.reducedMotion.value ||
+          MediaQuery.disableAnimationsOf(context);
       final hasData = controller.hasData;
+      final connected = controller.isConnected.value;
 
       Widget listContent;
-      if (!hasData && logs.isEmpty) {
-        listContent = Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          child: Column(
-            children: List.generate(
-              4,
-              (i) => Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: ShimmerBox(
-                  height: 54,
-                  radius: 10,
-                  reducedMotion: reduced,
+      if (!hasData && totalCount == 0) {
+        listContent = connected
+            ? Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Column(
+                  children: List.generate(
+                    3,
+                    (i) => Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: ShimmerBox(
+                        height: 52,
+                        radius: 10,
+                        reducedMotion: reduced,
+                      ),
+                    ),
+                  ),
                 ),
-              ),
-            ),
-          ),
-        );
-      } else if (logs.isEmpty) {
+              )
+            : Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 16, vertical: 28),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.notifications_none_rounded,
+                          size: 26, color: p.textMuted),
+                      const SizedBox(height: 8),
+                      Text(
+                        'Chưa có sự kiện cảnh báo',
+                        style: AppTextStyles.sans(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: p.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        'Nhật ký sẽ tự cập nhật khi kết nối Backend hoặc bật chế độ Demo.',
+                        textAlign: TextAlign.center,
+                        style: AppTextStyles.subtitle(
+                          fontSize: 11,
+                          color: p.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+      } else if (groupedLogs.isEmpty) {
         listContent = Center(
           child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 32),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 28),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Icon(Icons.history_rounded, size: 28, color: p.textMuted),
+                Icon(
+                  hasFilters
+                      ? Icons.filter_alt_off_outlined
+                      : Icons.history_rounded,
+                  size: 26,
+                  color: p.textMuted,
+                ),
                 const SizedBox(height: 8),
                 Text(
-                  'Chưa có sự kiện cảnh báo nào.',
+                  hasFilters
+                      ? 'Không có sự kiện khớp bộ lọc hiện tại.'
+                      : 'Chưa có sự kiện cảnh báo nào.',
+                  textAlign: TextAlign.center,
                   style: AppTextStyles.sans(
                     fontSize: 12,
                     color: p.textSecondary,
                   ),
                 ),
+                if (hasFilters) ...[
+                  const SizedBox(height: 10),
+                  EnterpriseButton(
+                    label: 'Xóa lọc',
+                    icon: Icons.close_rounded,
+                    variant: EnterpriseButtonVariant.secondary,
+                    compact: true,
+                    reducedMotion: reduced,
+                    onTap: _clearAllFilters,
+                  ),
+                ],
               ],
             ),
           ),
@@ -907,18 +1171,25 @@ class _AlertLogsPanelState extends State<AlertLogsPanel> {
                   ? const AlwaysScrollableScrollPhysics()
                   : const ClampingScrollPhysics(),
               padding: const EdgeInsets.only(right: 6),
-              itemCount: logs.length,
+              itemCount: groupedLogs.length,
               separatorBuilder: (_, __) => const SizedBox(height: 8),
               itemBuilder: (_, idx) {
-                final ev = logs[idx];
+                final group = groupedLogs[idx];
+                final ev = group.primary;
+                final isExpanded = expandedKeys.contains(group.groupKey);
                 return _AlertLogTile(
-                  key: ValueKey(ev.id),
-                  event: ev,
+                  key: ValueKey(group.groupKey),
+                  group: group,
                   isHovered: _hoveredIndex == idx,
-                  isNewlyAdded: ev.id == highlightId && idx == 0,
+                  isExpanded: isExpanded,
+                  isNewlyAdded:
+                      !group.isPinned && ev.id == highlightId && idx == 0,
                   reducedMotion: reduced,
                   onHoverEnter: () => _setHover(idx),
-                  onOpenSnapshot: () => widget.onOpenEventSnapshot(ev),
+                  onTogglePin: (item) => controller.togglePinEvent(item),
+                  onToggleExpand: () =>
+                      controller.toggleGroupExpanded(group.groupKey),
+                  onOpenSnapshot: (item) => widget.onOpenEventSnapshot(item),
                 );
               },
             ),
@@ -927,11 +1198,12 @@ class _AlertLogsPanelState extends State<AlertLogsPanel> {
       }
 
       return ExecutiveCard(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(15),
         reducedMotion: reduced,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            // Pinned Header
             Row(
               children: [
                 Expanded(
@@ -944,11 +1216,11 @@ class _AlertLogsPanelState extends State<AlertLogsPanel> {
                       ),
                       const SizedBox(height: 1),
                       Text(
-                        'Đồng bộ thời gian thực · tối đa ${DashboardController.maxEventHistory} sự kiện',
+                        'Mới nhất ở trên · tối đa ${DashboardController.maxEventHistory} sự kiện',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: AppTextStyles.subtitle(
-                          fontSize: 11,
+                          fontSize: 10.5,
                           color: p.textSecondary,
                           tabularFigures: true,
                         ),
@@ -956,7 +1228,7 @@ class _AlertLogsPanelState extends State<AlertLogsPanel> {
                     ],
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
                 Container(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
@@ -966,7 +1238,7 @@ class _AlertLogsPanelState extends State<AlertLogsPanel> {
                     border: Border.all(color: p.border),
                   ),
                   child: Text(
-                    '${logs.length}',
+                    hasFilters ? '$filteredCount / $totalCount' : '$totalCount',
                     style: AppTextStyles.numeric(
                       fontSize: 11,
                       fontWeight: FontWeight.w600,
@@ -974,33 +1246,220 @@ class _AlertLogsPanelState extends State<AlertLogsPanel> {
                     ),
                   ),
                 ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Mới nhất ở trên · UTC+7',
-                    style: AppTextStyles.subtitle(
-                      fontSize: 10.5,
-                      color: p.textMuted,
-                    ),
-                  ),
-                ),
-                EnterpriseButton(
-                  label: 'Lịch sử Snapshot',
+                const SizedBox(width: 4),
+                EnterpriseIconButton(
                   icon: Icons.photo_library_outlined,
-                  variant: EnterpriseButtonVariant.ghost,
-                  compact: true,
+                  tooltip: 'Lịch sử Snapshot',
+                  size: 28,
                   reducedMotion: reduced,
                   onTap: widget.onOpenSnapshotTab,
                 ),
               ],
             ),
             const SizedBox(height: 8),
+
+            // A4: Lọc cấp độ T0–T4 (chỉ dùng chữ sáng + gạch chân 2px, KHÔNG chấm tròn)
+            Container(
+              decoration: BoxDecoration(
+                border: Border(bottom: BorderSide(color: p.divider, width: 1)),
+              ),
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    _UnderlineFilterTab(
+                      label: 'Tất cả',
+                      selected: levelFilter == null,
+                      accentColor: p.accent,
+                      reducedMotion: reduced,
+                      onTap: () => controller.setAlertLevelFilter(null),
+                    ),
+                    for (final tier in RiskTierInfo.allTiers)
+                      _UnderlineFilterTab(
+                        label: tier.code,
+                        selected: levelFilter == tier.level,
+                        accentColor: tier.accentColor,
+                        isMono: true,
+                        reducedMotion: reduced,
+                        onTap: () => controller.setAlertLevelFilter(tier.level),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+
+            // A4: Nguồn + Khoảng giờ (gọn, không rối khung)
+            Row(
+              children: [
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        _CompactFilterChip(
+                          label: 'Tất cả',
+                          selected: sourceFilter == AlertSourceFilter.all,
+                          reducedMotion: reduced,
+                          onTap: () => controller
+                              .setAlertSourceFilter(AlertSourceFilter.all),
+                        ),
+                        const SizedBox(width: 4),
+                        _CompactFilterChip(
+                          label: 'Cảm biến',
+                          selected: sourceFilter == AlertSourceFilter.sensor,
+                          reducedMotion: reduced,
+                          onTap: () => controller
+                              .setAlertSourceFilter(AlertSourceFilter.sensor),
+                        ),
+                        const SizedBox(width: 4),
+                        _CompactFilterChip(
+                          label: 'AI Vision',
+                          selected: sourceFilter == AlertSourceFilter.aiVision,
+                          reducedMotion: reduced,
+                          onTap: () => controller
+                              .setAlertSourceFilter(AlertSourceFilter.aiVision),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                PopupMenuButton<AlertTimeRangeFilter>(
+                  tooltip: 'Lọc theo khoảng thời gian',
+                  initialValue: timeFilter,
+                  color: p.surfaceBg,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(AppRadius.sm),
+                    side: BorderSide(color: p.borderHover),
+                  ),
+                  onSelected: controller.setAlertTimeRangeFilter,
+                  itemBuilder: (_) => [
+                    for (final r in AlertTimeRangeFilter.values)
+                      PopupMenuItem(
+                        value: r,
+                        height: 34,
+                        child: Text(
+                          _timeRangeLabel(r),
+                          style: AppTextStyles.sans(
+                            fontSize: 11.5,
+                            fontWeight: r == timeFilter
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                            color: r == timeFilter ? p.accent : p.textPrimary,
+                          ),
+                        ),
+                      ),
+                  ],
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.click,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 7, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: timeFilter != AlertTimeRangeFilter.all
+                            ? p.accent.withValues(alpha: 0.12)
+                            : p.subtleSurface,
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(
+                          color: timeFilter != AlertTimeRangeFilter.all
+                              ? p.accent.withValues(alpha: 0.45)
+                              : p.border,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.schedule_outlined,
+                            size: 12,
+                            color: timeFilter != AlertTimeRangeFilter.all
+                                ? p.accent
+                                : p.textSecondary,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            _timeRangeLabel(timeFilter),
+                            style: AppTextStyles.sans(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w500,
+                              color: timeFilter != AlertTimeRangeFilter.all
+                                  ? p.accent
+                                  : p.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 7),
+
+            // A4: Ô tìm kiếm từ khóa gọn gàng
+            SizedBox(
+              height: 30,
+              child: TextField(
+                controller: _searchCtrl,
+                onChanged: controller.setAlertSearchQuery,
+                style: AppTextStyles.sans(
+                  fontSize: 11.5,
+                  color: p.textPrimary,
+                ),
+                decoration: InputDecoration(
+                  hintText: 'Tìm từ khóa (nhiệt, gas, lửa…)',
+                  hintStyle: AppTextStyles.subtitle(
+                    fontSize: 11,
+                    color: p.textMuted,
+                  ),
+                  prefixIcon: Icon(
+                    Icons.search_rounded,
+                    size: 14,
+                    color: p.textMuted,
+                  ),
+                  prefixIconConstraints: const BoxConstraints(minWidth: 30),
+                  suffixIcon: controller.alertSearchQuery.value.isNotEmpty
+                      ? GestureDetector(
+                          onTap: () {
+                            _searchCtrl.clear();
+                            controller.setAlertSearchQuery('');
+                          },
+                          child: MouseRegion(
+                            cursor: SystemMouseCursors.click,
+                            child: Icon(
+                              Icons.close_rounded,
+                              size: 13.5,
+                              color: p.textSecondary,
+                            ),
+                          ),
+                        )
+                      : null,
+                  suffixIconConstraints: const BoxConstraints(minWidth: 28),
+                  filled: true,
+                  fillColor: p.subtleSurface,
+                  isDense: true,
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(7),
+                    borderSide: BorderSide(color: p.border),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(7),
+                    borderSide: BorderSide(color: p.border),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(7),
+                    borderSide: BorderSide(color: p.accent, width: 1.2),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 9),
             Divider(height: 1, color: p.divider),
-            const SizedBox(height: 10),
+            const SizedBox(height: 9),
+
             if (widget.fillHeight)
               Expanded(child: listContent)
             else
@@ -1015,21 +1474,170 @@ class _AlertLogsPanelState extends State<AlertLogsPanel> {
   }
 }
 
+/// Tab lọc phẳng có gạch chân 2px (không chấm tròn) dùng cho T0–T4 trên Nhật ký cảnh báo.
+class _UnderlineFilterTab extends StatefulWidget {
+  final String label;
+  final bool selected;
+  final Color accentColor;
+  final bool isMono;
+  final bool reducedMotion;
+  final VoidCallback onTap;
+
+  const _UnderlineFilterTab({
+    required this.label,
+    required this.selected,
+    required this.accentColor,
+    this.isMono = false,
+    required this.reducedMotion,
+    required this.onTap,
+  });
+
+  @override
+  State<_UnderlineFilterTab> createState() => _UnderlineFilterTabState();
+}
+
+class _UnderlineFilterTabState extends State<_UnderlineFilterTab> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final dur = widget.reducedMotion
+        ? Duration.zero
+        : const Duration(milliseconds: 150);
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        behavior: HitTestBehavior.opaque,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                widget.label,
+                style: widget.isMono
+                    ? AppTextStyles.mono(
+                        fontSize: 10.5,
+                        fontWeight:
+                            widget.selected ? FontWeight.w600 : FontWeight.w500,
+                        color: widget.selected
+                            ? p.textPrimary
+                            : (_hovered ? p.textPrimary : p.textMuted),
+                      )
+                    : AppTextStyles.sans(
+                        fontSize: 11,
+                        fontWeight:
+                            widget.selected ? FontWeight.w600 : FontWeight.w500,
+                        color: widget.selected
+                            ? p.textPrimary
+                            : (_hovered ? p.textPrimary : p.textSecondary),
+                      ),
+              ),
+              const SizedBox(height: 4),
+              AnimatedContainer(
+                duration: dur,
+                curve: Curves.easeOutCubic,
+                height: 2,
+                width: widget.selected ? 24 : 0,
+                decoration: BoxDecoration(
+                  color:
+                      widget.selected ? widget.accentColor : Colors.transparent,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CompactFilterChip extends StatefulWidget {
+  final String label;
+  final bool selected;
+  final bool reducedMotion;
+  final VoidCallback onTap;
+
+  const _CompactFilterChip({
+    required this.label,
+    required this.selected,
+    required this.reducedMotion,
+    required this.onTap,
+  });
+
+  @override
+  State<_CompactFilterChip> createState() => _CompactFilterChipState();
+}
+
+class _CompactFilterChipState extends State<_CompactFilterChip> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: widget.reducedMotion
+              ? Duration.zero
+              : const Duration(milliseconds: 130),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: widget.selected
+                ? p.accent.withValues(alpha: 0.14)
+                : (_hovered ? p.hoverSurface : p.subtleSurface),
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(
+              color: widget.selected
+                  ? p.accent.withValues(alpha: 0.45)
+                  : p.border,
+            ),
+          ),
+          child: Text(
+            widget.label,
+            style: AppTextStyles.sans(
+              fontSize: 10.5,
+              fontWeight: widget.selected ? FontWeight.w600 : FontWeight.w500,
+              color: widget.selected ? p.textPrimary : p.textSecondary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _AlertLogTile extends StatefulWidget {
-  final DashboardEventItem event;
+  final GroupedAlertLog group;
   final bool isHovered;
+  final bool isExpanded;
   final bool isNewlyAdded;
   final bool reducedMotion;
   final VoidCallback onHoverEnter;
-  final VoidCallback onOpenSnapshot;
+  final void Function(DashboardEventItem item) onTogglePin;
+  final VoidCallback onToggleExpand;
+  final void Function(DashboardEventItem item) onOpenSnapshot;
 
   const _AlertLogTile({
     super.key,
-    required this.event,
+    required this.group,
     required this.isHovered,
+    required this.isExpanded,
     required this.isNewlyAdded,
     required this.reducedMotion,
     required this.onHoverEnter,
+    required this.onTogglePin,
+    required this.onToggleExpand,
     required this.onOpenSnapshot,
   });
 
@@ -1061,20 +1669,28 @@ class _AlertLogTileState extends State<_AlertLogTile>
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final ev = widget.event;
+    final group = widget.group;
+    final ev = group.primary;
     final tier = RiskTierInfo.fromLevel(ev.level);
     final bool canView = ev.level > 0 && ev.canViewSnapshot;
+    final bool isGroup = group.isGroup;
+    final bool isPinned = group.isPinned;
 
     Widget buildRow(double flashProgress) {
-      // Flash từ 1 -> 0 trong 1.2s rồi tắt hẳn
       final double flashAlpha = _flashCtrl == null
           ? 0.0
           : (1.0 - Curves.easeOut.transform(flashProgress)) *
               (p.isDark ? 0.20 : 0.16);
 
-      final Color baseBg = widget.isHovered
-          ? p.hoverSurface
-          : p.subtleSurface.withValues(alpha: p.isDark ? 0.55 : 0.65);
+      final Color baseBg = isPinned
+          ? Color.alphaBlend(
+              p.accent.withValues(alpha: p.isDark ? 0.09 : 0.06),
+              widget.isHovered ? p.hoverSurface : p.subtleSurface,
+            )
+          : (widget.isHovered
+              ? p.hoverSurface
+              : p.subtleSurface.withValues(alpha: p.isDark ? 0.55 : 0.65));
+
       final Color effectiveBg = flashAlpha > 0.005
           ? Color.alphaBlend(
               tier.accentColor.withValues(alpha: flashAlpha),
@@ -1094,7 +1710,9 @@ class _AlertLogTileState extends State<_AlertLogTile>
           border: Border.all(
             color: flashAlpha > 0.02
                 ? tier.accentColor.withValues(alpha: 0.5)
-                : (widget.isHovered ? p.borderHover : p.border),
+                : (isPinned
+                    ? p.accent.withValues(alpha: 0.45)
+                    : (widget.isHovered ? p.borderHover : p.border)),
             width: 1,
           ),
         ),
@@ -1137,8 +1755,42 @@ class _AlertLogTileState extends State<_AlertLogTile>
                     ),
                   ),
                 ),
+                // B5: Badge gộp theo phút (`×N`)
+                if (isGroup) ...[
+                  const SizedBox(width: 5),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 5.5, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: p.hoverSurface,
+                      borderRadius: BorderRadius.circular(5),
+                      border: Border.all(color: p.borderHover),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '×${group.count}',
+                          style: AppTextStyles.numeric(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w600,
+                            color: p.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(width: 2),
+                        Icon(
+                          widget.isExpanded
+                              ? Icons.expand_less_rounded
+                              : Icons.expand_more_rounded,
+                          size: 12,
+                          color: p.textSecondary,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
                 if (canView) ...[
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 5),
                   EnterpriseButton(
                     label: 'Xem ảnh',
                     icon: Icons.image_outlined,
@@ -1146,7 +1798,31 @@ class _AlertLogTileState extends State<_AlertLogTile>
                     accentColor: tier.accentColor,
                     compact: true,
                     reducedMotion: widget.reducedMotion,
-                    onTap: widget.onOpenSnapshot,
+                    onTap: () => widget.onOpenSnapshot(ev),
+                  ),
+                ],
+                // B5: Nút Ghim / Bỏ ghim
+                if (isPinned || widget.isHovered) ...[
+                  const SizedBox(width: 4),
+                  Tooltip(
+                    message: isPinned ? 'Bỏ ghim sự kiện' : 'Ghim lên đầu',
+                    child: MouseRegion(
+                      cursor: SystemMouseCursors.click,
+                      child: GestureDetector(
+                        onTap: () => widget.onTogglePin(ev),
+                        behavior: HitTestBehavior.opaque,
+                        child: Padding(
+                          padding: const EdgeInsets.all(3),
+                          child: Icon(
+                            isPinned
+                                ? Icons.push_pin_rounded
+                                : Icons.push_pin_outlined,
+                            size: 13.5,
+                            color: isPinned ? p.accent : p.textMuted,
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
                 ],
               ],
@@ -1164,15 +1840,70 @@ class _AlertLogTileState extends State<_AlertLogTile>
               ),
             ),
             const SizedBox(height: 2),
-            Text(
-              ev.source,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: AppTextStyles.subtitle(
-                fontSize: 10.5,
-                color: p.textMuted,
-              ),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    ev.source,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTextStyles.subtitle(
+                      fontSize: 10.5,
+                      color: p.textMuted,
+                    ),
+                  ),
+                ),
+                if (isPinned)
+                  Text(
+                    'Đã ghim',
+                    style: AppTextStyles.sans(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w600,
+                      color: p.accent,
+                    ),
+                  ),
+              ],
             ),
+
+            // B5: Bung danh sách chi tiết bên trong nhóm gộp theo phút
+            if (isGroup)
+              AnimatedSize(
+                duration: widget.reducedMotion
+                    ? Duration.zero
+                    : const Duration(milliseconds: 180),
+                curve: Curves.easeOutCubic,
+                child: widget.isExpanded
+                    ? Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: p.pageBg.withValues(alpha: 0.55),
+                            borderRadius: BorderRadius.circular(AppRadius.sm),
+                            border: Border.all(color: p.divider),
+                          ),
+                          child: Column(
+                            children: [
+                              for (int i = 0; i < group.items.length; i++) ...[
+                                _ExpandedGroupEntryRow(
+                                  item: group.items[i],
+                                  onPin: () =>
+                                      widget.onTogglePin(group.items[i]),
+                                  onOpenSnapshot: group.items[i].level > 0 &&
+                                          group.items[i].canViewSnapshot
+                                      ? () => widget
+                                          .onOpenSnapshot(group.items[i])
+                                      : null,
+                                ),
+                                if (i < group.items.length - 1)
+                                  Divider(height: 8, color: p.divider),
+                              ],
+                            ],
+                          ),
+                        ),
+                      )
+                    : const SizedBox.shrink(),
+              ),
           ],
         ),
       );
@@ -1183,9 +1914,10 @@ class _AlertLogTileState extends State<_AlertLogTile>
             child: AnimatedBuilder(
               animation: _flashCtrl!,
               builder: (_, __) {
-                final slide = (1.0 - Curves.easeOutCubic.transform(
-                  (_flashCtrl!.value * 3.0).clamp(0.0, 1.0),
-                ));
+                final slide = (1.0 -
+                    Curves.easeOutCubic.transform(
+                      (_flashCtrl!.value * 3.0).clamp(0.0, 1.0),
+                    ));
                 return Transform.translate(
                   offset: Offset(0, -8.0 * slide),
                   child: buildRow(_flashCtrl!.value),
@@ -1195,14 +1927,90 @@ class _AlertLogTileState extends State<_AlertLogTile>
           )
         : buildRow(1.0);
 
+    final bool clickable = isGroup || canView;
     return MouseRegion(
-      cursor: canView ? SystemMouseCursors.click : SystemMouseCursors.basic,
+      cursor: clickable ? SystemMouseCursors.click : SystemMouseCursors.basic,
       onEnter: (_) => widget.onHoverEnter(),
       child: GestureDetector(
-        onTap: canView ? widget.onOpenSnapshot : null,
+        onTap: isGroup
+            ? widget.onToggleExpand
+            : (canView ? () => widget.onOpenSnapshot(ev) : null),
         behavior: HitTestBehavior.opaque,
         child: tile,
       ),
+    );
+  }
+}
+
+class _ExpandedGroupEntryRow extends StatelessWidget {
+  final DashboardEventItem item;
+  final VoidCallback onPin;
+  final VoidCallback? onOpenSnapshot;
+
+  const _ExpandedGroupEntryRow({
+    required this.item,
+    required this.onPin,
+    this.onOpenSnapshot,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    return Row(
+      children: [
+        Text(
+          DashboardController.formatHms(item.timestamp),
+          style: AppTextStyles.mono(
+            fontSize: 10,
+            fontWeight: FontWeight.w500,
+            color: p.textSecondary,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            item.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppTextStyles.sans(
+              fontSize: 11,
+              color: p.textPrimary,
+            ),
+          ),
+        ),
+        if (onOpenSnapshot != null) ...[
+          const SizedBox(width: 6),
+          Tooltip(
+            message: 'Xem ảnh sự kiện này',
+            child: MouseRegion(
+              cursor: SystemMouseCursors.click,
+              child: GestureDetector(
+                onTap: onOpenSnapshot,
+                child: Icon(
+                  Icons.image_outlined,
+                  size: 13.5,
+                  color: p.accent,
+                ),
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(width: 6),
+        Tooltip(
+          message: 'Ghim sự kiện này lên đầu',
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            child: GestureDetector(
+              onTap: onPin,
+              child: Icon(
+                Icons.push_pin_outlined,
+                size: 12.5,
+                color: p.textMuted,
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

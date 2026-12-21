@@ -1,16 +1,19 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import '../../../core/theme/app_theme.dart';
 import '../controllers/dashboard_controller.dart';
+import 'dashboard_modals.dart';
 import 'enterprise_controls.dart';
 
-/// Cụm Trạng thái tổng (T0–T4) + Lưới 2×2 thẻ cảm biến Arc Gauge & AI Vision
+/// Cụm Trạng thái tổng (T0–T4) + Lưới 2×2 thẻ cảm biến Arc Gauge & AI Vision (C1 + C4)
 class StatusAndMetricsSection extends StatelessWidget {
   final DashboardController controller;
   final VoidCallback onOpenTempModal;
   final VoidCallback onOpenHumidityModal;
   final VoidCallback onOpenGasModal;
   final VoidCallback onOpenVisionSnapshot;
+  final VoidCallback? onOpenQuickUrlModal;
 
   const StatusAndMetricsSection({
     super.key,
@@ -19,6 +22,7 @@ class StatusAndMetricsSection extends StatelessWidget {
     required this.onOpenHumidityModal,
     required this.onOpenGasModal,
     required this.onOpenVisionSnapshot,
+    this.onOpenQuickUrlModal,
   });
 
   @override
@@ -37,9 +41,13 @@ class StatusAndMetricsSection extends StatelessWidget {
     return Obx(() {
       final p = context.palette;
       final hasData = controller.hasData;
+      final connected = controller.isConnected.value;
+      final reconnecting = controller.isReconnecting.value;
+      final countdown = controller.reconnectCountdownSec.value;
       final level = controller.currentAiClass.value;
       final tier = RiskTierInfo.fromLevel(level);
-      final reduced = controller.reducedMotion.value;
+      final reduced = controller.reducedMotion.value ||
+          MediaQuery.disableAnimationsOf(context);
       final bool isAlertLevel = hasData && level >= 1;
       final bool isFireEmergency = hasData && level == 4;
 
@@ -117,68 +125,146 @@ class StatusAndMetricsSection extends StatelessWidget {
             ),
             const SizedBox(height: 12),
 
-            // Status Banner (Shimmer tối giản khi đang chờ dữ liệu)
+            // Status Banner: Empty State tối giản khi mất kết nối (C4) / Chờ gói đầu khi đã nối
             if (!hasData)
               Container(
                 padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
                 decoration: BoxDecoration(
                   color: p.subtleSurface,
                   borderRadius: BorderRadius.circular(AppRadius.md),
                   border: Border.all(color: p.border),
                 ),
-                child: Row(
-                  children: [
-                    ShimmerBox(
-                      width: 36,
-                      height: 36,
-                      radius: 9,
-                      reducedMotion: reduced,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
+                child: connected
+                    ? Row(
+                        children: [
+                          Container(
+                            width: 34,
+                            height: 34,
+                            decoration: BoxDecoration(
+                              color: p.hoverSurface,
+                              borderRadius: BorderRadius.circular(9),
+                              border: Border.all(color: p.border),
+                            ),
+                            child: Icon(
+                              Icons.sensors_outlined,
+                              size: 18,
+                              color: AppColors.tier0Safe,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Đã kết nối Backend — chờ gói telemetry đầu tiên',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: AppTextStyles.cardTitle(
+                                      color: p.textPrimary),
+                                ),
+                                const SizedBox(height: 5),
+                                ShimmerBox(
+                                  width: 210,
+                                  height: 9,
+                                  radius: 4,
+                                  reducedMotion: reduced,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      )
+                    : Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            controller.isConnected.value
-                                ? 'Đã kết nối Backend — chờ gói telemetry đầu tiên'
-                                : 'Đang chờ tín hiệu từ Backend',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: AppTextStyles.cardTitle(color: p.textPrimary),
+                          Row(
+                            children: [
+                              Container(
+                                width: 32,
+                                height: 32,
+                                decoration: BoxDecoration(
+                                  color: p.hoverSurface,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: p.border),
+                                ),
+                                child: Icon(
+                                  Icons.cloud_off_outlined,
+                                  size: 17,
+                                  color: p.textSecondary,
+                                ),
+                              ),
+                              const SizedBox(width: 11),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      reconnecting
+                                          ? 'Đang kết nối lại tới ${controller.hostDisplayLabel}…'
+                                          : (countdown > 0
+                                              ? 'Chưa kết nối Backend · Thử lại sau ${countdown}s…'
+                                              : 'Chưa kết nối tới Backend (${controller.hostDisplayLabel})'),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: AppTextStyles.cardTitle(
+                                        color: p.textPrimary,
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 1),
+                                    Text(
+                                      'Kiểm tra đường truyền Tunnel hoặc bật chế độ Demo để xem trước giao diện.',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: AppTextStyles.subtitle(
+                                        fontSize: 11,
+                                        color: p.textSecondary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
                           ),
-                          const SizedBox(height: 5),
-                          ShimmerBox(
-                            width: 220,
-                            height: 10,
-                            radius: 4,
-                            reducedMotion: reduced,
+                          const SizedBox(height: 9),
+                          Wrap(
+                            spacing: 7,
+                            runSpacing: 6,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              EnterpriseButton(
+                                label: 'Thử kết nối lại',
+                                icon: Icons.refresh_rounded,
+                                variant: EnterpriseButtonVariant.primary,
+                                compact: true,
+                                reducedMotion: reduced,
+                                onTap: () => controller.retryConnectionNow(),
+                              ),
+                              EnterpriseButton(
+                                label: 'Chạy chế độ Demo',
+                                icon: Icons.play_arrow_rounded,
+                                variant: EnterpriseButtonVariant.secondary,
+                                compact: true,
+                                reducedMotion: reduced,
+                                onTap: () => controller.setDemoMode(true),
+                              ),
+                              EnterpriseButton(
+                                label: 'Đổi URL Server',
+                                variant: EnterpriseButtonVariant.ghost,
+                                compact: true,
+                                reducedMotion: reduced,
+                                onTap: onOpenQuickUrlModal ??
+                                    () => DashboardModals.showQuickServerUrlModal(
+                                          context,
+                                          controller: controller,
+                                        ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
-                    ),
-                    const SizedBox(width: 10),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 9, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: p.hoverSurface,
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: p.border),
-                      ),
-                      child: Text(
-                        'STANDBY',
-                        style: AppTextStyles.sans(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w600,
-                          color: p.textSecondary,
-                          letterSpacing: 0.6,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
               )
             else
               AnimatedContainer(
@@ -367,136 +453,179 @@ class StatusAndMetricsSection extends StatelessWidget {
   }
 
   Widget _buildTempCard() {
-    return Obx(() {
-      final hasData = controller.hasData;
-      final v = controller.temperature.value;
-      final threshold = controller.tempThresholdC.value;
-      final reduced = controller.reducedMotion.value;
-      final over = hasData && v >= threshold;
-      final rapid = hasData && controller.isTempRapidRise.value;
-      final pct = hasData ? (v / threshold).clamp(0.0, 1.0) : 0.0;
-      final Color gaugeColor = over
-          ? (v >= 55.0 ? AppColors.tier3Danger : AppColors.tier1Heat)
-          : (rapid ? AppColors.tier1Heat : AppColors.tempColor);
+    return Builder(
+      builder: (context) => Obx(() {
+        final hasData = controller.hasData;
+        final connected = controller.isConnected.value;
+        final v = controller.temperature.value;
+        final threshold = controller.tempThresholdC.value;
+        final reduced = controller.reducedMotion.value ||
+            MediaQuery.disableAnimationsOf(context);
+        final over = hasData && v >= threshold;
+        final rapid = hasData && controller.isTempRapidRise.value;
+        final pct = hasData ? (v / threshold).clamp(0.0, 1.0) : 0.0;
+        final Color gaugeColor = over
+            ? (v >= 55.0 ? AppColors.tier3Danger : AppColors.tier1Heat)
+            : (rapid ? AppColors.tier1Heat : AppColors.tempColor);
 
-      return _ExecutiveMetricGaugeCard(
-        title: 'Nhiệt độ',
-        icon: Icons.thermostat_outlined,
-        accentColor: gaugeColor,
-        glowColor: over ? gaugeColor : (rapid ? AppColors.tier1Heat : null),
-        hasData: hasData,
-        numericValue: v,
-        formatValue: (val) => DashboardController.formatDecimalVi(val),
-        unitText: '°C',
-        velocityText: controller.tempVelocityText,
-        velocityDirection: controller.tempVelocityDirection,
-        isRapidRise: rapid,
-        rapidColor: AppColors.tier1Heat,
-        statusText: over
-            ? 'Vượt mốc ${threshold.toInt()} °C'
-            : 'Mốc ${threshold.toInt()} °C · Ổn định',
-        statusHighlight: over,
-        minMaxText: controller.tempMinMaxText,
-        gaugeProgress: pct,
-        gaugeCenterText: hasData ? '${(pct * 100).round()}%' : '--',
-        gaugeSubText: 'ngưỡng',
-        reducedMotion: reduced,
-        onTap: onOpenTempModal,
-      );
-    });
+        return _ExecutiveMetricGaugeCard(
+          title: 'Nhiệt độ',
+          icon: Icons.thermostat_outlined,
+          accentColor: gaugeColor,
+          glowColor: over ? gaugeColor : (rapid ? AppColors.tier1Heat : null),
+          hasData: hasData,
+          isConnected: connected,
+          numericValue: v,
+          formatValue: (val) => DashboardController.formatDecimalVi(val),
+          unitText: '°C',
+          velocityText: controller.tempVelocityText,
+          velocityDirection: controller.tempVelocityDirection,
+          isRapidRise: rapid,
+          rapidColor: AppColors.tier1Heat,
+          statusText: over
+              ? 'Vượt mốc ${threshold.toInt()} °C'
+              : 'Mốc ${threshold.toInt()} °C · Ổn định',
+          statusHighlight: over,
+          minMaxText: controller.tempMinMaxText,
+          gaugeProgress: pct,
+          gaugeCenterText: hasData ? '${(pct * 100).round()}%' : '--',
+          gaugeSubText: 'ngưỡng',
+          reducedMotion: reduced,
+          onTap: onOpenTempModal,
+        );
+      }),
+    );
   }
 
   Widget _buildHumidityCard() {
-    return Obx(() {
-      final hasData = controller.hasData;
-      final v = controller.humidity.value;
-      final reduced = controller.reducedMotion.value;
-      final pct = hasData ? (v / 100.0).clamp(0.0, 1.0) : 0.0;
+    return Builder(
+      builder: (context) => Obx(() {
+        final hasData = controller.hasData;
+        final connected = controller.isConnected.value;
+        final v = controller.humidity.value;
+        final reduced = controller.reducedMotion.value ||
+            MediaQuery.disableAnimationsOf(context);
+        final pct = hasData ? (v / 100.0).clamp(0.0, 1.0) : 0.0;
 
-      return _ExecutiveMetricGaugeCard(
-        title: 'Độ ẩm',
-        icon: Icons.water_drop_outlined,
-        accentColor: AppColors.humidityColor,
-        glowColor: null,
-        hasData: hasData,
-        numericValue: v,
-        formatValue: (val) => val.toStringAsFixed(0),
-        unitText: '%',
-        statusText: v >= 70.0 && hasData ? 'Độ ẩm cao (≥70%)' : 'Trong dải ổn định',
-        statusHighlight: false,
-        minMaxText: controller.humidityMinMaxText,
-        gaugeProgress: pct,
-        gaugeCenterText: hasData ? '${v.toStringAsFixed(0)}%' : '--',
-        gaugeSubText: 'RH',
-        reducedMotion: reduced,
-        onTap: onOpenHumidityModal,
-      );
-    });
+        return _ExecutiveMetricGaugeCard(
+          title: 'Độ ẩm',
+          icon: Icons.water_drop_outlined,
+          accentColor: AppColors.humidityColor,
+          glowColor: null,
+          hasData: hasData,
+          isConnected: connected,
+          numericValue: v,
+          formatValue: (val) => val.toStringAsFixed(0),
+          unitText: '%',
+          statusText:
+              v >= 70.0 && hasData ? 'Độ ẩm cao (≥70%)' : 'Trong dải ổn định',
+          statusHighlight: false,
+          minMaxText: controller.humidityMinMaxText,
+          gaugeProgress: pct,
+          gaugeCenterText: hasData ? '${v.toStringAsFixed(0)}%' : '--',
+          gaugeSubText: 'RH',
+          reducedMotion: reduced,
+          onTap: onOpenHumidityModal,
+        );
+      }),
+    );
   }
 
   Widget _buildGasCard() {
-    return Obx(() {
-      final hasData = controller.hasData;
-      final v = controller.gasLevel.value;
-      final threshold = controller.gasThresholdPpm.value;
-      final reduced = controller.reducedMotion.value;
-      final over = hasData && v >= threshold;
-      final rapid = hasData && controller.isGasRapidRise.value;
-      final pct = hasData && threshold > 0 ? (v / threshold).clamp(0.0, 1.0) : 0.0;
-      final Color gaugeColor = over
-          ? AppColors.tier3Danger
-          : (rapid || pct >= 0.75 ? AppColors.tier2Early : AppColors.gasColor);
-
-      return _ExecutiveMetricGaugeCard(
-        title: 'Khí Gas / Khói',
-        icon: Icons.air_outlined,
-        accentColor: gaugeColor,
-        glowColor: over
+    return Builder(
+      builder: (context) => Obx(() {
+        final hasData = controller.hasData;
+        final connected = controller.isConnected.value;
+        final v = controller.gasLevel.value;
+        final threshold = controller.gasThresholdPpm.value;
+        final reduced = controller.reducedMotion.value ||
+            MediaQuery.disableAnimationsOf(context);
+        final over = hasData && v >= threshold;
+        final rapid = hasData && controller.isGasRapidRise.value;
+        final pct =
+            hasData && threshold > 0 ? (v / threshold).clamp(0.0, 1.0) : 0.0;
+        final Color gaugeColor = over
             ? AppColors.tier3Danger
-            : (rapid ? AppColors.tier2Early : null),
-        hasData: hasData,
-        numericValue: v,
-        formatValue: (val) => val.toStringAsFixed(0),
-        unitText: 'ppm',
-        velocityText: controller.gasVelocityText,
-        velocityDirection: controller.gasVelocityDirection,
-        isRapidRise: rapid,
-        rapidColor: AppColors.tier2Early,
-        statusText: over
-            ? 'Vượt mốc ${threshold.toInt()} ppm'
-            : 'Mốc ${threshold.toInt()} ppm · An toàn',
-        statusHighlight: over,
-        minMaxText: controller.gasMinMaxText,
-        gaugeProgress: pct,
-        gaugeCenterText: hasData ? '${(pct * 100).round()}%' : '--',
-        gaugeSubText: 'ngưỡng',
-        reducedMotion: reduced,
-        onTap: onOpenGasModal,
-      );
-    });
+            : (rapid || pct >= 0.75
+                ? AppColors.tier2Early
+                : AppColors.gasColor);
+
+        return _ExecutiveMetricGaugeCard(
+          title: 'Khí Gas / Khói',
+          icon: Icons.air_outlined,
+          accentColor: gaugeColor,
+          glowColor: over
+              ? AppColors.tier3Danger
+              : (rapid ? AppColors.tier2Early : null),
+          hasData: hasData,
+          isConnected: connected,
+          numericValue: v,
+          formatValue: (val) => val.toStringAsFixed(0),
+          unitText: 'ppm',
+          velocityText: controller.gasVelocityText,
+          velocityDirection: controller.gasVelocityDirection,
+          isRapidRise: rapid,
+          rapidColor: AppColors.tier2Early,
+          statusText: over
+              ? 'Vượt mốc ${threshold.toInt()} ppm'
+              : 'Mốc ${threshold.toInt()} ppm · An toàn',
+          statusHighlight: over,
+          minMaxText: controller.gasMinMaxText,
+          gaugeProgress: pct,
+          gaugeCenterText: hasData ? '${(pct * 100).round()}%' : '--',
+          gaugeSubText: 'ngưỡng',
+          reducedMotion: reduced,
+          onTap: onOpenGasModal,
+        );
+      }),
+    );
   }
 
   Widget _buildAiVisionCard() {
-    return Obx(() {
-      final hasData = controller.hasData;
-      final yoloCls = controller.yoloClass.value;
-      final conf = controller.yoloConf.value;
-      final statusLabel = controller.yoloClassLabel.value;
-      final snapCount = controller.snapshotHistory.length;
-      final reduced = controller.reducedMotion.value;
-      final isAlert = hasData && yoloCls > 0;
+    return Builder(
+      builder: (context) => Obx(() {
+        final hasData = controller.hasData;
+        final connected = controller.isConnected.value;
+        final yoloCls = controller.yoloClass.value;
+        final conf = controller.yoloConf.value;
+        final statusLabel = controller.yoloClassLabel.value;
+        final snapCount = controller.snapshotHistory.length;
+        final latestSnap = controller.latestVisionSnapshot;
+        final reduced = controller.reducedMotion.value ||
+            MediaQuery.disableAnimationsOf(context);
+        final isAlert = hasData && yoloCls > 0;
 
-      return _ExecutiveAiVisionCard(
-        hasData: hasData,
-        isAlert: isAlert,
-        yoloClass: yoloCls,
-        statusText: hasData ? statusLabel : '--',
-        confidence: conf,
-        snapshotCount: snapCount,
-        reducedMotion: reduced,
-        onOpenSnapshot: onOpenVisionSnapshot,
-      );
-    });
+        return _ExecutiveAiVisionCard(
+          hasData: hasData,
+          isConnected: connected,
+          isAlert: isAlert,
+          yoloClass: yoloCls,
+          statusText: hasData ? statusLabel : '--',
+          confidence: conf,
+          snapshotCount: snapCount,
+          snapshotUrl: latestSnap.url,
+          snapshotBytes: latestSnap.bytes,
+          reducedMotion: reduced,
+          onOpenSnapshot: onOpenVisionSnapshot,
+          onZoomThumbnail: () {
+            final hasImg = (latestSnap.bytes != null &&
+                    latestSnap.bytes!.isNotEmpty) ||
+                (latestSnap.url != null && latestSnap.url!.isNotEmpty);
+            if (hasImg) {
+              DashboardModals.showZoomedImageModal(
+                context,
+                controller: controller,
+                imageUrl: latestSnap.url,
+                imageBytes: latestSnap.bytes,
+                title: latestSnap.title,
+              );
+            } else {
+              onOpenVisionSnapshot();
+            }
+          },
+        );
+      }),
+    );
   }
 }
 
@@ -506,6 +635,7 @@ class _ExecutiveMetricGaugeCard extends StatelessWidget {
   final Color accentColor;
   final Color? glowColor;
   final bool hasData;
+  final bool isConnected;
   final double numericValue;
   final String Function(double) formatValue;
   final String unitText;
@@ -528,6 +658,7 @@ class _ExecutiveMetricGaugeCard extends StatelessWidget {
     required this.accentColor,
     required this.glowColor,
     required this.hasData,
+    required this.isConnected,
     required this.numericValue,
     required this.formatValue,
     required this.unitText,
@@ -628,7 +759,7 @@ class _ExecutiveMetricGaugeCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (!hasData) ...[
+                    if (!hasData && isConnected) ...[
                       ShimmerBox(
                         width: 82,
                         height: 28,
@@ -641,6 +772,39 @@ class _ExecutiveMetricGaugeCard extends StatelessWidget {
                         height: 11,
                         radius: 4,
                         reducedMotion: reducedMotion,
+                      ),
+                    ] else if (!hasData) ...[
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.baseline,
+                        textBaseline: TextBaseline.alphabetic,
+                        children: [
+                          Text(
+                            '--',
+                            style: AppTextStyles.metricValue(
+                              color: p.textMuted,
+                              fontSize: 27,
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            unitText,
+                            style: AppTextStyles.metricUnit(
+                              color: p.textMuted,
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w400,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Chưa có tín hiệu',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTextStyles.subtitle(
+                          fontSize: 11,
+                          color: p.textMuted,
+                        ),
                       ),
                     ] else ...[
                       TweenAnimationBuilder<double>(
@@ -750,24 +914,36 @@ class _ExecutiveMetricGaugeCard extends StatelessWidget {
 
 class _ExecutiveAiVisionCard extends StatelessWidget {
   final bool hasData;
+  final bool isConnected;
   final bool isAlert;
   final int yoloClass;
   final String statusText;
   final double confidence;
   final int snapshotCount;
+  final String? snapshotUrl;
+  final Uint8List? snapshotBytes;
   final bool reducedMotion;
   final VoidCallback onOpenSnapshot;
+  final VoidCallback onZoomThumbnail;
 
   const _ExecutiveAiVisionCard({
     required this.hasData,
+    required this.isConnected,
     required this.isAlert,
     required this.yoloClass,
     required this.statusText,
     required this.confidence,
     required this.snapshotCount,
+    required this.snapshotUrl,
+    required this.snapshotBytes,
     required this.reducedMotion,
     required this.onOpenSnapshot,
+    required this.onZoomThumbnail,
   });
+
+  bool get _hasRealSnapshot =>
+      (snapshotBytes != null && snapshotBytes!.isNotEmpty) ||
+      (snapshotUrl != null && snapshotUrl!.isNotEmpty);
 
   @override
   Widget build(BuildContext context) {
@@ -776,20 +952,8 @@ class _ExecutiveAiVisionCard extends StatelessWidget {
         ? p.textMuted
         : (isAlert ? AppColors.tier3Danger : AppColors.tier0Safe);
 
-    final double gaugeVal = !hasData
-        ? 0.0
-        : (isAlert ? confidence.clamp(0.15, 1.0) : 1.0);
-    final String gaugeLabel = !hasData
-        ? '--'
-        : (isAlert && confidence > 0
-            ? '${(confidence * 100).round()}%'
-            : 'OK');
-    final String gaugeSub = !hasData
-        ? 'cam'
-        : (isAlert ? 'Conf' : 'Safe');
-
     return ExecutiveCard(
-      padding: const EdgeInsets.all(15),
+      padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 13),
       glowColor: isAlert ? AppColors.tier3Danger : null,
       reducedMotion: reducedMotion,
       onTap: onOpenSnapshot,
@@ -817,6 +981,30 @@ class _ExecutiveAiVisionCard extends StatelessWidget {
                   ),
                 ),
               ),
+              if (hasData && isAlert && confidence > 0) ...[
+                Container(
+                  margin: const EdgeInsets.only(right: 6),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: AppColors.tier3Danger.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(5),
+                    border: Border.all(
+                      color: AppColors.tier3Danger.withValues(alpha: 0.42),
+                    ),
+                  ),
+                  child: Text(
+                    'Conf ${(confidence * 100).round()}%',
+                    style: AppTextStyles.numeric(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w600,
+                      color: p.isDark
+                          ? const Color(0xFFFCA5A5)
+                          : const Color(0xFFDC2626),
+                    ),
+                  ),
+                ),
+              ],
               Tooltip(
                 message: 'Mở lịch sử ảnh snapshot',
                 child: Icon(
@@ -827,7 +1015,7 @@ class _ExecutiveAiVisionCard extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 8),
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
@@ -835,19 +1023,41 @@ class _ExecutiveAiVisionCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (!hasData) ...[
+                    if (!hasData && isConnected) ...[
                       ShimmerBox(
                         width: 110,
-                        height: 22,
+                        height: 20,
                         radius: 6,
                         reducedMotion: reducedMotion,
                       ),
-                      const SizedBox(height: 10),
+                      const SizedBox(height: 8),
                       ShimmerBox(
                         width: 96,
                         height: 11,
                         radius: 4,
                         reducedMotion: reducedMotion,
+                      ),
+                    ] else if (!hasData) ...[
+                      Text(
+                        'Chờ camera AI',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTextStyles.sans(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: p.textMuted,
+                          height: 1.25,
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        'Chưa có tín hiệu',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTextStyles.subtitle(
+                          fontSize: 11,
+                          color: p.textMuted,
+                        ),
                       ),
                     ] else ...[
                       Text(
@@ -855,19 +1065,17 @@ class _ExecutiveAiVisionCard extends StatelessWidget {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: AppTextStyles.sans(
-                          fontSize: 16,
+                          fontSize: 15.5,
                           fontWeight: FontWeight.w600,
                           color: isAlert ? accentColor : p.textPrimary,
                           height: 1.25,
                           letterSpacing: -0.2,
                         ),
                       ),
-                      const SizedBox(height: 7),
+                      const SizedBox(height: 6),
                       Text(
-                        isAlert
-                            ? (yoloClass == 1
-                                ? 'Phát hiện lửa · Xem ảnh'
-                                : 'Phát hiện khói · Xem ảnh')
+                        _hasRealSnapshot
+                            ? 'Bấm ảnh để phóng to'
                             : (snapshotCount > 0
                                 ? '$snapshotCount snapshot · Nhấn để xem'
                                 : 'Giám sát YOLOv8 realtime'),
@@ -887,19 +1095,149 @@ class _ExecutiveAiVisionCard extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 10),
-              ArcGaugeWidget(
-                progress: gaugeVal,
-                color: accentColor,
-                centerLabel: gaugeLabel,
-                centerSubLabel: gaugeSub,
-                size: 74,
-                strokeWidth: 6.5,
-                glow: hasData,
+              // C1: Hiển thị trực tiếp ảnh snapshot mới nhất (Backend/AI Server đã vẽ sẵn bbox, KHÔNG chồng CustomPainter)
+              _VisionSnapshotThumbnail(
+                imageUrl: snapshotUrl,
+                imageBytes: snapshotBytes,
+                isAlert: isAlert,
                 reducedMotion: reducedMotion,
+                onTap: onZoomThumbnail,
               ),
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _VisionSnapshotThumbnail extends StatefulWidget {
+  final String? imageUrl;
+  final Uint8List? imageBytes;
+  final bool isAlert;
+  final bool reducedMotion;
+  final VoidCallback onTap;
+
+  const _VisionSnapshotThumbnail({
+    required this.imageUrl,
+    required this.imageBytes,
+    required this.isAlert,
+    required this.reducedMotion,
+    required this.onTap,
+  });
+
+  @override
+  State<_VisionSnapshotThumbnail> createState() =>
+      _VisionSnapshotThumbnailState();
+}
+
+class _VisionSnapshotThumbnailState extends State<_VisionSnapshotThumbnail> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.palette;
+    final hasBytes =
+        widget.imageBytes != null && widget.imageBytes!.isNotEmpty;
+    final hasUrl = widget.imageUrl != null && widget.imageUrl!.isNotEmpty;
+    final hasImage = hasBytes || hasUrl;
+
+    Widget content;
+    if (hasBytes) {
+      content = Image.memory(
+        widget.imageBytes!,
+        fit: BoxFit.contain,
+        gaplessPlayback: true,
+      );
+    } else if (hasUrl) {
+      content = Image.network(
+        widget.imageUrl!,
+        fit: BoxFit.contain,
+        gaplessPlayback: true,
+        loadingBuilder: (_, child, progress) {
+          if (progress == null) return child;
+          return ShimmerBox(
+            width: 112,
+            height: 70,
+            radius: 0,
+            reducedMotion: widget.reducedMotion,
+          );
+        },
+        errorBuilder: (_, __, ___) => Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.broken_image_outlined, size: 17, color: p.textMuted),
+              const SizedBox(height: 2),
+              Text(
+                'Lỗi tải ảnh',
+                style: AppTextStyles.subtitle(fontSize: 9, color: p.textMuted),
+              ),
+            ],
+          ),
+        ),
+      );
+    } else {
+      content = Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.photo_camera_outlined, size: 18, color: p.textMuted),
+            const SizedBox(height: 2),
+            Text(
+              'Chưa có ảnh',
+              style: AppTextStyles.subtitle(fontSize: 9, color: p.textMuted),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Tooltip(
+      message: hasImage
+          ? 'Nhấn để xem ảnh snapshot phóng to'
+          : 'Mở lịch sử ảnh snapshot',
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: GestureDetector(
+          onTap: widget.onTap,
+          child: AnimatedContainer(
+            duration: widget.reducedMotion
+                ? Duration.zero
+                : const Duration(milliseconds: 140),
+            width: 112,
+            height: 70,
+            clipBehavior: Clip.antiAlias,
+            decoration: BoxDecoration(
+              color: p.pageBg,
+              borderRadius: BorderRadius.circular(AppRadius.sm),
+              border: Border.all(
+                color: widget.isAlert
+                    ? AppColors.tier3Danger.withValues(alpha: 0.65)
+                    : (_hovered ? p.accent : p.border),
+                width: widget.isAlert ? 1.2 : 1.0,
+              ),
+            ),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                content,
+                if (hasImage && _hovered)
+                  Container(
+                    color: Colors.black.withValues(alpha: 0.32),
+                    alignment: Alignment.center,
+                    child: const Icon(
+                      Icons.zoom_in_rounded,
+                      size: 18,
+                      color: Colors.white,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

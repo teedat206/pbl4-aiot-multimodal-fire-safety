@@ -43,9 +43,14 @@ void main() {
     expect(find.text('Tổng quan'), findsOneWidget);
     expect(find.text('Lịch sử Snapshot'), findsWidgets);
     expect(find.text('Cài đặt'), findsOneWidget);
-    expect(find.text('AI Vision'), findsOneWidget);
+    expect(find.text('AI Vision'), findsWidgets);
     expect(find.text('Sơ đồ vùng giám sát'), findsNothing);
     expect(find.text('Nhật ký cảnh báo'), findsOneWidget);
+
+    // Verify C4 minimalist Empty State actions when disconnected
+    expect(find.text('Thử kết nối lại'), findsOneWidget);
+    expect(find.text('Chạy chế độ Demo'), findsOneWidget);
+    expect(find.text('Đổi URL Server'), findsOneWidget);
 
     // Verify AlertLogsPanel fills full right column height flush with left column
     final leftStatusTop =

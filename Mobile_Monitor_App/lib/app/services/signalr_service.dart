@@ -10,6 +10,9 @@ import 'fcm_service.dart';
 class SignalRService extends GetxService {
   // ─── Reactive connection status & live alert logs ────────────────
   final isConnected = false.obs;
+  final isReconnecting = false.obs;
+  final reconnectCountdownSec = 0.obs;
+  final reconnectAttemptCount = 0.obs;
   final recentAlerts = <AlertLogModel>[].obs;
   final connectionError = RxnString();
   final latestVisionConfidence = 0.0.obs;
@@ -26,6 +29,7 @@ class SignalRService extends GetxService {
   bool _isConnecting = false;
   int _reconnectAttempt = 0;
   Timer? _reconnectTimer;
+  Timer? _countdownTimer;
 
   /// Khởi tạo và bắt đầu kết nối SignalR Hub (chống gọi trùng lặp)
   Future<void> startConnection() async {
@@ -59,13 +63,17 @@ class SignalRService extends GetxService {
     _hubConnection!.onreconnecting(({Exception? error}) {
       debugPrint('[SignalR] Reconnecting: $error');
       isConnected.value = false;
+      isReconnecting.value = true;
     });
 
     _hubConnection!.onreconnected(({String? connectionId}) {
       debugPrint('[SignalR] Reconnected successfully with ID: $connectionId');
+      _cancelReconnectTimers();
       isConnected.value = true;
+      isReconnecting.value = false;
       connectionError.value = null;
       _reconnectAttempt = 0;
+      reconnectAttemptCount.value = 0;
     });
 
     await _connect();
@@ -174,7 +182,28 @@ class SignalRService extends GetxService {
   Future<void> reconnectWithNewUrl() async {
     await stopConnection();
     _reconnectAttempt = 0;
+    reconnectAttemptCount.value = 0;
     await startConnection();
+  }
+
+  /// Hủy đếm ngược hiện tại và thử kết nối lại ngay lập tức (nút "Thử ngay").
+  Future<void> retryNow() async {
+    _cancelReconnectTimers();
+    if (_hubConnection == null) {
+      _reconnectAttempt = 0;
+      reconnectAttemptCount.value = 0;
+      await startConnection();
+      return;
+    }
+    await _connect();
+  }
+
+  void _cancelReconnectTimers() {
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    _countdownTimer?.cancel();
+    _countdownTimer = null;
+    reconnectCountdownSec.value = 0;
   }
 
   /// Xử lý nhận gói tin Telemetry từ Backend (`ReceiveTelemetry`)
@@ -268,7 +297,9 @@ class SignalRService extends GetxService {
   /// Thực hiện bắt đầu kết nối
   Future<void> _connect() async {
     if (_isConnecting || _hubConnection == null) return;
+    _cancelReconnectTimers();
     _isConnecting = true;
+    isReconnecting.value = true;
     try {
       debugPrint('[SignalR] Connecting to ${AppConstants.signalrUrl}...');
       await _hubConnection!.start()?.timeout(
@@ -278,12 +309,15 @@ class SignalRService extends GetxService {
         },
       );
       isConnected.value = true;
+      isReconnecting.value = false;
       connectionError.value = null;
       _reconnectAttempt = 0;
+      reconnectAttemptCount.value = 0;
       debugPrint('[SignalR] Connected successfully!');
     } catch (e) {
       debugPrint('[SignalR] Connection failed: $e');
       isConnected.value = false;
+      isReconnecting.value = false;
       connectionError.value = e.toString();
       if (!_isStopping) {
         _scheduleReconnect();
@@ -293,20 +327,33 @@ class SignalRService extends GetxService {
     }
   }
 
-  /// Thuật toán Exponential Backoff: Thử lại sau 3s -> 5s -> 10s -> 15s (khi offline)
+  /// Thuật toán Exponential Backoff có đếm ngược từng giây: 3s -> 5s -> 10s -> 15s (D2)
   void _scheduleReconnect() {
-    _reconnectTimer?.cancel();
-    const delays = [3000, 5000, 10000, 15000];
-    final delay = delays[
+    _cancelReconnectTimers();
+    const delays = [3, 5, 10, 15];
+    final delaySec = delays[
         _reconnectAttempt >= delays.length ? delays.length - 1 : _reconnectAttempt];
     _reconnectAttempt++;
+    reconnectAttemptCount.value = _reconnectAttempt;
+    reconnectCountdownSec.value = delaySec;
 
     debugPrint(
-        '[SignalR] Reconnecting attempt #$_reconnectAttempt in ${delay ~/ 1000}s...');
+        '[SignalR] Reconnecting attempt #$_reconnectAttempt in ${delaySec}s...');
 
-    _reconnectTimer = Timer(Duration(milliseconds: delay), () {
-      if (!_isStopping) {
+    _countdownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (_isStopping) {
+        timer.cancel();
+        reconnectCountdownSec.value = 0;
+        return;
+      }
+      final next = reconnectCountdownSec.value - 1;
+      if (next <= 0) {
+        timer.cancel();
+        _countdownTimer = null;
+        reconnectCountdownSec.value = 0;
         _connect();
+      } else {
+        reconnectCountdownSec.value = next;
       }
     });
   }
@@ -314,7 +361,8 @@ class SignalRService extends GetxService {
   /// Ngắt kết nối an toàn khi đóng ứng dụng
   Future<void> stopConnection() async {
     _isStopping = true;
-    _reconnectTimer?.cancel();
+    _cancelReconnectTimers();
+    isReconnecting.value = false;
     try {
       await _hubConnection?.stop();
     } catch (_) {}
