@@ -145,6 +145,7 @@ class _ExecutiveCardState extends State<ExecutiveCard>
     with SingleTickerProviderStateMixin {
   bool _hovered = false;
   bool _pressed = false;
+  bool? _lastIsDark;
   AnimationController? _pulseCtrl;
 
   @override
@@ -187,9 +188,11 @@ class _ExecutiveCardState extends State<ExecutiveCard>
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
+    final bool themeFlipped = _lastIsDark != null && _lastIsDark != p.isDark;
+    _lastIsDark = p.isDark;
     final interactive = widget.onTap != null;
     final glow = widget.glowColor;
-    final animDur = widget.reducedMotion
+    final animDur = (widget.reducedMotion || themeFlipped)
         ? Duration.zero
         : (glow != null
             ? const Duration(milliseconds: 300)

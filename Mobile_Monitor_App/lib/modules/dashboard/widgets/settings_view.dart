@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/theme/app_theme.dart';
+import '../../../widgets/circular_theme_reveal.dart';
 import '../controllers/dashboard_controller.dart';
 import 'enterprise_controls.dart';
 
@@ -423,7 +424,20 @@ class _SettingsViewState extends State<SettingsView> {
                   icon: Icons.dark_mode_outlined,
                   selected: isDark,
                   reducedMotion: reduced,
-                  onTap: () => ctrl.setDarkMode(true),
+                  onTapWithOrigin: (origin) {
+                    if (isDark) return;
+                    final reveal = CircularThemeReveal.maybeOf(context);
+                    if (reveal == null || reduced) {
+                      ctrl.setDarkMode(true);
+                    } else {
+                      reveal.switchTheme(
+                        globalOrigin: origin,
+                        reducedMotion: reduced,
+                        targetBgColor: AppPalette.dark.pageBg,
+                        onApplyTheme: () => ctrl.setDarkMode(true),
+                      );
+                    }
+                  },
                 ),
               ),
               const SizedBox(width: 10),
@@ -434,7 +448,20 @@ class _SettingsViewState extends State<SettingsView> {
                   icon: Icons.light_mode_outlined,
                   selected: !isDark,
                   reducedMotion: reduced,
-                  onTap: () => ctrl.setDarkMode(false),
+                  onTapWithOrigin: (origin) {
+                    if (!isDark) return;
+                    final reveal = CircularThemeReveal.maybeOf(context);
+                    if (reveal == null || reduced) {
+                      ctrl.setDarkMode(false);
+                    } else {
+                      reveal.switchTheme(
+                        globalOrigin: origin,
+                        reducedMotion: reduced,
+                        targetBgColor: AppPalette.light.pageBg,
+                        onApplyTheme: () => ctrl.setDarkMode(false),
+                      );
+                    }
+                  },
                 ),
               ),
             ],
@@ -987,7 +1014,7 @@ class _ThemeOptionCard extends StatefulWidget {
   final IconData icon;
   final bool selected;
   final bool reducedMotion;
-  final VoidCallback onTap;
+  final void Function(Offset? globalOrigin) onTapWithOrigin;
 
   const _ThemeOptionCard({
     required this.label,
@@ -995,7 +1022,7 @@ class _ThemeOptionCard extends StatefulWidget {
     required this.icon,
     required this.selected,
     required this.reducedMotion,
-    required this.onTap,
+    required this.onTapWithOrigin,
   });
 
   @override
@@ -1013,7 +1040,7 @@ class _ThemeOptionCardState extends State<_ThemeOptionCard> {
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       child: GestureDetector(
-        onTap: widget.onTap,
+        onTapUp: (details) => widget.onTapWithOrigin(details.globalPosition),
         child: AnimatedContainer(
           duration: widget.reducedMotion
               ? Duration.zero

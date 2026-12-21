@@ -72,6 +72,8 @@ class _DashboardViewState extends State<DashboardView> {
     revealState.switchTheme(
       globalOrigin: _themeButtonGlobalCenter(),
       reducedMotion: reduced,
+      targetBgColor:
+          nextDark ? AppPalette.dark.pageBg : AppPalette.light.pageBg,
       onApplyTheme: apply,
     );
   }
@@ -175,87 +177,101 @@ class _DashboardViewState extends State<DashboardView> {
   Widget build(BuildContext context) {
     return CircularThemeReveal(
       key: _revealKey,
-      duration: const Duration(milliseconds: 400),
+      duration: const Duration(milliseconds: 480),
       child: Obx(() {
+        final isDark = controller.isDarkMode.value;
         final isKiosk = controller.isKioskMode.value;
         final toastMsg = controller.shortcutToastText.value;
         final escalationMsg = controller.activeEscalationToast.value;
         final escalationTick = controller.escalationTriggerCounter.value;
         final reduced = controller.reducedMotion.value ||
             MediaQuery.disableAnimationsOf(context);
-        final p = context.palette;
 
-        return LayoutBuilder(
-          builder: (context, constraints) {
-            final bool showPersistentSidebar =
-                !isKiosk && constraints.maxWidth >= 960;
+        // Bọc Theme tức thì (không qua AnimatedTheme 200ms của GetMaterialApp)
+        // để lớp giao diện phía dưới đổi màu ngay ở frame 0, lộ đường biên sóng tròn sắc nét.
+        return Theme(
+          data: isDark ? AppTheme.darkTheme : AppTheme.lightTheme,
+          child: Builder(
+            builder: (context) {
+              final p = context.palette;
 
-            final Widget mainContent = isKiosk
-                ? _buildOverviewPage(context, kioskMode: true)
-                : Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      if (showPersistentSidebar)
-                        Obx(() {
-                          final collapsed = controller.sidebarCollapsed.value;
-                          final red = controller.reducedMotion.value ||
-                              MediaQuery.disableAnimationsOf(context);
-                          return AnimatedContainer(
-                            duration: red
-                                ? Duration.zero
-                                : const Duration(milliseconds: 200),
-                            curve: Curves.easeOutCubic,
-                            width: collapsed ? 70 : 224,
-                            decoration: BoxDecoration(
-                              color: p.sidebarBg,
-                              border: Border(
-                                right: BorderSide(color: p.border, width: 1),
-                              ),
-                            ),
-                            child: _buildSidebarContent(
-                              context,
-                              collapsed: collapsed,
-                              isDrawer: false,
-                            ),
-                          );
-                        }),
-                      Expanded(
-                        child: Column(
+              return LayoutBuilder(
+                builder: (context, constraints) {
+                  final bool showPersistentSidebar =
+                      !isKiosk && constraints.maxWidth >= 960;
+
+                  final Widget mainContent = isKiosk
+                      ? _buildOverviewPage(context, kioskMode: true)
+                      : Row(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            _buildTopbar(
-                              context,
-                              showMenuButton: !showPersistentSidebar,
-                              compactTopbar: constraints.maxWidth < 900,
-                            ),
-                            Expanded(
-                              child: Obx(() {
-                                final tab = controller.activeTab.value;
+                            if (showPersistentSidebar)
+                              Obx(() {
+                                final collapsed =
+                                    controller.sidebarCollapsed.value;
                                 final red = controller.reducedMotion.value ||
                                     MediaQuery.disableAnimationsOf(context);
-                                return AnimatedSwitcher(
+                                return AnimatedContainer(
                                   duration: red
                                       ? Duration.zero
                                       : const Duration(milliseconds: 200),
-                                  switchInCurve: Curves.easeOut,
-                                  switchOutCurve: Curves.easeIn,
-                                  child: KeyedSubtree(
-                                    key: ValueKey(tab),
-                                    child: _buildTabContent(context, tab),
+                                  curve: Curves.easeOutCubic,
+                                  width: collapsed ? 70 : 224,
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      color: p.sidebarBg,
+                                      border: Border(
+                                        right: BorderSide(
+                                            color: p.border, width: 1),
+                                      ),
+                                    ),
+                                    child: _buildSidebarContent(
+                                      context,
+                                      collapsed: collapsed,
+                                      isDrawer: false,
+                                    ),
                                   ),
                                 );
                               }),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  _buildTopbar(
+                                    context,
+                                    showMenuButton: !showPersistentSidebar,
+                                    compactTopbar: constraints.maxWidth < 900,
+                                  ),
+                                  Expanded(
+                                    child: Obx(() {
+                                      final tab = controller.activeTab.value;
+                                      final red =
+                                          controller.reducedMotion.value ||
+                                              MediaQuery.disableAnimationsOf(
+                                                  context);
+                                      return AnimatedSwitcher(
+                                        duration: red
+                                            ? Duration.zero
+                                            : const Duration(milliseconds: 200),
+                                        switchInCurve: Curves.easeOut,
+                                        switchOutCurve: Curves.easeIn,
+                                        child: KeyedSubtree(
+                                          key: ValueKey(tab),
+                                          child: _buildTabContent(context, tab),
+                                        ),
+                                      );
+                                    }),
+                                  ),
+                                ],
+                              ),
                             ),
                           ],
-                        ),
-                      ),
-                    ],
-                  );
+                        );
 
-            return Scaffold(
-              backgroundColor: p.pageBg,
-              drawer: (isKiosk || showPersistentSidebar)
-                  ? null
+                  return Scaffold(
+                    backgroundColor: p.pageBg,
+                    drawer: (isKiosk || showPersistentSidebar)
+                        ? null
                   : Drawer(
                       width: 240,
                       backgroundColor: p.sidebarBg,
@@ -373,7 +389,10 @@ class _DashboardViewState extends State<DashboardView> {
                 ],
               ),
             );
-          },
+                },
+              );
+            },
+          ),
         );
       }),
     );

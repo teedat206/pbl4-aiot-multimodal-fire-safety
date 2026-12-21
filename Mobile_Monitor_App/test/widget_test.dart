@@ -10,6 +10,7 @@ import 'package:pbl4_app/modules/dashboard/controllers/dashboard_controller.dart
 import 'package:pbl4_app/modules/dashboard/views/dashboard_view.dart';
 import 'package:pbl4_app/modules/dashboard/widgets/combined_chart_and_logs_column.dart';
 import 'package:pbl4_app/modules/dashboard/widgets/status_and_metrics_column.dart';
+import 'package:pbl4_app/widgets/circular_theme_reveal.dart';
 
 void main() {
   setUpAll(() {
@@ -241,6 +242,71 @@ void main() {
     await tester.pumpAndSettle();
 
     controller.setDemoMode(false);
+    controller.onClose();
+    Get.reset();
+  });
+
+  testWidgets(
+      'CircularThemeReveal animates Dark <-> Light from toggle button with instant underlying theme snap',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    Get.testMode = true;
+    AppSettingsStorage.clearForTest();
+    final controller = Get.put(DashboardController());
+    controller.setReducedMotion(false);
+    controller.setDarkMode(true);
+
+    await tester.pumpWidget(
+      GetMaterialApp(
+        theme: AppTheme.lightTheme,
+        darkTheme: AppTheme.darkTheme,
+        themeMode: ThemeMode.dark,
+        home: const DashboardView(),
+      ),
+    );
+    await tester.pump();
+
+    expect(controller.isDarkMode.value, true);
+    expect(
+      tester.widget<Scaffold>(find.byType(Scaffold)).backgroundColor,
+      AppPalette.dark.pageBg,
+    );
+
+    // Tap Topbar theme toggle button -> triggers CircularThemeReveal
+    final toggleBtn = find.byIcon(Icons.light_mode_outlined);
+    expect(toggleBtn, findsOneWidget);
+    await tester.tap(toggleBtn);
+
+    // Allow endOfFrame + toImage() to resolve on raster thread
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pump();
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pump();
+
+    // Underlying theme must have snapped instantaneously to Light Mode
+    expect(controller.isDarkMode.value, false);
+    expect(
+      tester.widget<Scaffold>(find.byType(Scaffold)).backgroundColor,
+      AppPalette.light.pageBg,
+    );
+
+    // Verify CircularThemeReveal is present and completes cleanly over 480ms
+    expect(find.byType(CircularThemeReveal), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 200));
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump();
+
+    if (Get.isRegistered<SignalRService>()) {
+      await Get.find<SignalRService>().stopConnection();
+    }
     controller.onClose();
     Get.reset();
   });
