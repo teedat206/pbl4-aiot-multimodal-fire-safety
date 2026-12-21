@@ -402,7 +402,8 @@ class _SettingsViewState extends State<SettingsView> {
             context,
             icon: Icons.palette_outlined,
             title: '2. Giao diện & Hiệu ứng',
-            subtitle: 'Tùy chỉnh chủ đề sáng/tối và mức độ chuyển động (60fps).',
+            subtitle:
+                'Chuyển chủ đề sáng/tối mép mờ mềm 550ms và tùy chỉnh mức độ chuyển động (60fps).',
           ),
           const SizedBox(height: 14),
 
@@ -434,6 +435,7 @@ class _SettingsViewState extends State<SettingsView> {
                         globalOrigin: origin,
                         reducedMotion: reduced,
                         targetBgColor: AppPalette.dark.pageBg,
+                        toDark: true,
                         onApplyTheme: () => ctrl.setDarkMode(true),
                       );
                     }
@@ -458,6 +460,7 @@ class _SettingsViewState extends State<SettingsView> {
                         globalOrigin: origin,
                         reducedMotion: reduced,
                         targetBgColor: AppPalette.light.pageBg,
+                        toDark: false,
                         onApplyTheme: () => ctrl.setDarkMode(false),
                       );
                     }
@@ -1031,66 +1034,113 @@ class _ThemeOptionCard extends StatefulWidget {
 
 class _ThemeOptionCardState extends State<_ThemeOptionCard> {
   bool _hovered = false;
+  bool _pressed = false;
+  bool? _lastIsDark;
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
+    final bool themeFlipped = _lastIsDark != null && _lastIsDark != p.isDark;
+    _lastIsDark = p.isDark;
+    final bool reduced =
+        widget.reducedMotion || MediaQuery.disableAnimationsOf(context);
+
+    final Color bgColor;
+    if (_pressed) {
+      bgColor = widget.selected
+          ? p.accent.withValues(alpha: 0.18)
+          : p.accent.withValues(alpha: 0.09);
+    } else if (widget.selected) {
+      bgColor = p.accent.withValues(alpha: _hovered ? 0.15 : 0.12);
+    } else if (_hovered) {
+      bgColor = p.hoverSurface;
+    } else {
+      bgColor = p.subtleSurface;
+    }
+
+    final Color borderColor = widget.selected
+        ? p.accent
+        : (_pressed
+            ? p.accent.withValues(alpha: 0.6)
+            : (_hovered ? p.borderHover : p.border));
+
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
-      onExit: (_) => setState(() => _hovered = false),
+      onExit: (_) => setState(() {
+        _hovered = false;
+        _pressed = false;
+      }),
       child: GestureDetector(
-        onTapUp: (details) => widget.onTapWithOrigin(details.globalPosition),
-        child: AnimatedContainer(
-          duration: widget.reducedMotion
-              ? Duration.zero
-              : const Duration(milliseconds: 160),
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: widget.selected
-                ? p.accent.withValues(alpha: 0.12)
-                : (_hovered ? p.hoverSurface : p.subtleSurface),
-            borderRadius: BorderRadius.circular(AppRadius.md),
-            border: Border.all(
-              color: widget.selected
-                  ? p.accent
-                  : (_hovered ? p.borderHover : p.border),
-              width: widget.selected ? 1.3 : 1,
+        onTapDown: (_) => setState(() => _pressed = true),
+        onTapCancel: () => setState(() => _pressed = false),
+        onTapUp: (details) {
+          setState(() => _pressed = false);
+          widget.onTapWithOrigin(details.globalPosition);
+        },
+        child: AnimatedScale(
+          scale: _pressed ? 0.972 : 1.0,
+          duration: reduced ? Duration.zero : const Duration(milliseconds: 105),
+          curve: Curves.easeOutCubic,
+          child: AnimatedContainer(
+            duration: (reduced || themeFlipped)
+                ? Duration.zero
+                : const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: bgColor,
+              borderRadius: BorderRadius.circular(AppRadius.md),
+              border: Border.all(
+                color: borderColor,
+                width: widget.selected ? 1.3 : 1,
+              ),
             ),
-          ),
-          child: Row(
-            children: [
-              Icon(
-                widget.icon,
-                size: 18,
-                color: widget.selected ? p.accent : p.textSecondary,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      widget.label,
-                      style: AppTextStyles.sans(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        color: p.textPrimary,
-                      ),
-                    ),
-                    Text(
-                      widget.subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppTextStyles.subtitle(
-                        fontSize: 10.5,
-                        color: p.textSecondary,
-                      ),
-                    ),
-                  ],
+            child: Row(
+              children: [
+                AnimatedScale(
+                  scale: _pressed
+                      ? 0.90
+                      : ((widget.selected || _hovered) ? 1.06 : 1.0),
+                  duration: reduced
+                      ? Duration.zero
+                      : const Duration(milliseconds: 180),
+                  curve: Curves.easeOutCubic,
+                  child: Icon(
+                    widget.icon,
+                    size: 18,
+                    color: (widget.selected || _pressed)
+                        ? p.accent
+                        : (_hovered ? p.textPrimary : p.textSecondary),
+                  ),
                 ),
-              ),
-            ],
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        widget.label,
+                        style: AppTextStyles.sans(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: p.textPrimary,
+                        ),
+                      ),
+                      Text(
+                        widget.subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTextStyles.subtitle(
+                          fontSize: 10.5,
+                          color: p.textSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

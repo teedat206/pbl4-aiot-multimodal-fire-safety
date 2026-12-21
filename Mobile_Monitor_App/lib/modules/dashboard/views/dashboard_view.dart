@@ -74,6 +74,7 @@ class _DashboardViewState extends State<DashboardView> {
       reducedMotion: reduced,
       targetBgColor:
           nextDark ? AppPalette.dark.pageBg : AppPalette.light.pageBg,
+      toDark: nextDark,
       onApplyTheme: apply,
     );
   }
@@ -177,7 +178,8 @@ class _DashboardViewState extends State<DashboardView> {
   Widget build(BuildContext context) {
     return CircularThemeReveal(
       key: _revealKey,
-      duration: const Duration(milliseconds: 480),
+      duration: CircularThemeReveal.defaultDuration,
+      featherWidth: CircularThemeReveal.defaultFeatherWidth,
       child: Obx(() {
         final isDark = controller.isDarkMode.value;
         final isKiosk = controller.isKioskMode.value;
@@ -1237,10 +1239,13 @@ class _AnimatedThemeToggleButtonState
     extends State<_AnimatedThemeToggleButton> {
   bool _hovered = false;
   bool _pressed = false;
+  bool? _lastIsDark;
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
+    final bool themeFlipped = _lastIsDark != null && _lastIsDark != p.isDark;
+    _lastIsDark = p.isDark;
     final reduced =
         widget.reducedMotion || MediaQuery.disableAnimationsOf(context);
     final Color bgColor = _pressed
@@ -1274,12 +1279,15 @@ class _AnimatedThemeToggleButtonState
           onTapCancel: () => setState(() => _pressed = false),
           onTap: widget.onTap,
           child: AnimatedScale(
-            scale: _pressed ? 0.96 : 1.0,
+            scale: _pressed ? 0.92 : 1.0,
             duration:
-                reduced ? Duration.zero : const Duration(milliseconds: 90),
+                reduced ? Duration.zero : const Duration(milliseconds: 95),
+            curve: Curves.easeOutCubic,
             child: AnimatedContainer(
-              duration:
-                  reduced ? Duration.zero : const Duration(milliseconds: 150),
+              duration: (reduced || themeFlipped)
+                  ? Duration.zero
+                  : const Duration(milliseconds: 160),
+              curve: Curves.easeOutCubic,
               width: 34,
               height: 34,
               alignment: Alignment.center,
@@ -1291,16 +1299,20 @@ class _AnimatedThemeToggleButtonState
               child: reduced
                   ? iconWidget
                   : AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 380),
-                      switchInCurve: Curves.easeInOutCubic,
-                      switchOutCurve: Curves.easeInOutCubic,
+                      duration: CircularThemeReveal.defaultDuration,
+                      switchInCurve: CircularThemeReveal.revealCurve,
+                      switchOutCurve: Curves.easeInCubic,
                       transitionBuilder: (child, animation) {
                         return FadeTransition(
                           opacity: animation,
-                          child: RotationTransition(
-                            turns: Tween<double>(begin: -0.18, end: 0.0)
+                          child: ScaleTransition(
+                            scale: Tween<double>(begin: 0.82, end: 1.0)
                                 .animate(animation),
-                            child: child,
+                            child: RotationTransition(
+                              turns: Tween<double>(begin: -0.16, end: 0.0)
+                                  .animate(animation),
+                              child: child,
+                            ),
                           ),
                         );
                       },

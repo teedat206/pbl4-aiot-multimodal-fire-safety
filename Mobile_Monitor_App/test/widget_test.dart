@@ -247,7 +247,7 @@ void main() {
   });
 
   testWidgets(
-      'CircularThemeReveal animates Dark <-> Light from toggle button with instant underlying theme snap',
+      'Feathered CircularThemeReveal (550ms ShaderMask) animates from Topbar & Settings and respects Reduced Motion',
       (WidgetTester tester) async {
     tester.view.physicalSize = const Size(1440, 900);
     tester.view.devicePixelRatio = 1.0;
@@ -276,7 +276,7 @@ void main() {
       AppPalette.dark.pageBg,
     );
 
-    // Tap Topbar theme toggle button -> triggers CircularThemeReveal
+    // 1. Tap Topbar theme toggle button -> triggers 550ms Feathered ShaderMask reveal
     final toggleBtn = find.byIcon(Icons.light_mode_outlined);
     expect(toggleBtn, findsOneWidget);
     await tester.tap(toggleBtn);
@@ -291,18 +291,76 @@ void main() {
     });
     await tester.pump();
 
-    // Underlying theme must have snapped instantaneously to Light Mode
+    // Underlying theme snaps instantaneously to Light Mode while ShaderMask feathered overlay animates
     expect(controller.isDarkMode.value, false);
     expect(
       tester.widget<Scaffold>(find.byType(Scaffold)).backgroundColor,
       AppPalette.light.pageBg,
     );
-
-    // Verify CircularThemeReveal is present and completes cleanly over 480ms
     expect(find.byType(CircularThemeReveal), findsOneWidget);
-    await tester.pump(const Duration(milliseconds: 200));
-    await tester.pump(const Duration(milliseconds: 350));
+    expect(
+      find.descendant(
+        of: find.byType(CircularThemeReveal),
+        matching: find.byType(ShaderMask),
+      ),
+      findsOneWidget,
+    );
+
+    // Mid-flight at 240ms: ShaderMask overlay still active; completes cleanly after 550ms
+    await tester.pump(const Duration(milliseconds: 240));
+    expect(
+      find.descendant(
+        of: find.byType(CircularThemeReveal),
+        matching: find.byType(ShaderMask),
+      ),
+      findsOneWidget,
+    );
+    await tester.pump(const Duration(milliseconds: 360));
     await tester.pump();
+    expect(
+      find.descendant(
+        of: find.byType(CircularThemeReveal),
+        matching: find.byType(ShaderMask),
+      ),
+      findsNothing,
+    );
+
+    // 2. Open Settings tab -> verify 550ms copy & tap 'Tối (Dark)' card -> triggers Feathered Reveal
+    controller.selectTab(DashboardNavTab.settings);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('550ms'), findsOneWidget);
+
+    await tester.tap(find.text('Tối (Dark)'));
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pump();
+    await tester.runAsync(() async {
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+    });
+    await tester.pump();
+
+    expect(controller.isDarkMode.value, true);
+    expect(
+      tester.widget<Scaffold>(find.byType(Scaffold)).backgroundColor,
+      AppPalette.dark.pageBg,
+    );
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump();
+
+    // 3. Reduced Motion enabled -> instant switch with ZERO ShaderMask overlay
+    controller.setReducedMotion(true);
+    await tester.pump();
+    await tester.tap(find.text('Sáng (Light)'));
+    await tester.pump();
+    expect(controller.isDarkMode.value, false);
+    expect(
+      find.descendant(
+        of: find.byType(CircularThemeReveal),
+        matching: find.byType(ShaderMask),
+      ),
+      findsNothing,
+    );
 
     if (Get.isRegistered<SignalRService>()) {
       await Get.find<SignalRService>().stopConnection();
