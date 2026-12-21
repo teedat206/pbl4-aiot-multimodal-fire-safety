@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/theme/app_theme.dart';
-import '../../../widgets/circular_theme_reveal.dart';
 import '../controllers/dashboard_controller.dart';
 import '../widgets/combined_chart_and_logs_column.dart';
 import '../widgets/dashboard_modals.dart';
@@ -25,9 +24,7 @@ class DashboardView extends StatefulWidget {
 }
 
 class _DashboardViewState extends State<DashboardView> {
-  final GlobalKey<CircularThemeRevealState> _revealKey =
-      GlobalKey<CircularThemeRevealState>();
-  final GlobalKey _themeBtnKey = GlobalKey();
+  static const Duration _themeTransitionDuration = Duration(milliseconds: 240);
 
   DashboardController get controller => Get.find<DashboardController>();
 
@@ -43,37 +40,14 @@ class _DashboardViewState extends State<DashboardView> {
     super.dispose();
   }
 
-  Offset? _themeButtonGlobalCenter() {
-    final renderObj = _themeBtnKey.currentContext?.findRenderObject();
-    if (renderObj is RenderBox && renderObj.hasSize) {
-      return renderObj.localToGlobal(renderObj.size.center(Offset.zero));
-    }
-    return null;
-  }
-
-  void _toggleThemeWithReveal({bool showToast = false}) {
-    final reduced = controller.reducedMotion.value ||
-        MediaQuery.disableAnimationsOf(context);
+  void _toggleTheme({bool showToast = false}) {
     final nextDark = !controller.isDarkMode.value;
-    void apply() {
-      controller.setDarkMode(nextDark);
-      if (showToast) {
-        controller.showShortcutToast(
-          nextDark ? 'Giao diện: Dark Mode' : 'Giao diện: Light Mode',
-        );
-      }
+    controller.setDarkMode(nextDark);
+    if (showToast) {
+      controller.showShortcutToast(
+        nextDark ? 'Giao diện: Dark Mode' : 'Giao diện: Light Mode',
+      );
     }
-
-    final revealState = _revealKey.currentState;
-    if (revealState == null || reduced) {
-      apply();
-      return;
-    }
-    revealState.switchTheme(
-      globalOrigin: _themeButtonGlobalCenter(),
-      reducedMotion: reduced,
-      onApplyTheme: apply,
-    );
   }
 
   /// Kiểm tra con trỏ đang nằm trong ô nhập liệu (`EditableText` / `TextField`)
@@ -131,9 +105,9 @@ class _DashboardViewState extends State<DashboardView> {
       return true;
     }
 
-    // D: Chuyển nhanh Dark Mode <-> Light Mode (kèm Circular Reveal nếu không Reduced Motion)
+    // D: Chuyển nhanh Dark Mode <-> Light Mode (AnimatedTheme 240ms, tức thì khi Reduced Motion)
     if (key == LogicalKeyboardKey.keyD) {
-      _toggleThemeWithReveal(showToast: true);
+      _toggleTheme(showToast: true);
       return true;
     }
 
@@ -173,24 +147,24 @@ class _DashboardViewState extends State<DashboardView> {
 
   @override
   Widget build(BuildContext context) {
-    return CircularThemeReveal(
-      key: _revealKey,
-      child: Obx(() {
-        final isDark = controller.isDarkMode.value;
-        final isKiosk = controller.isKioskMode.value;
-        final toastMsg = controller.shortcutToastText.value;
-        final escalationMsg = controller.activeEscalationToast.value;
-        final escalationTick = controller.escalationTriggerCounter.value;
-        final reduced = controller.reducedMotion.value ||
-            MediaQuery.disableAnimationsOf(context);
+    return Obx(() {
+      final isDark = controller.isDarkMode.value;
+      final isKiosk = controller.isKioskMode.value;
+      final toastMsg = controller.shortcutToastText.value;
+      final escalationMsg = controller.activeEscalationToast.value;
+      final escalationTick = controller.escalationTriggerCounter.value;
+      final reduced = controller.reducedMotion.value ||
+          MediaQuery.disableAnimationsOf(context);
 
-        // Bọc Theme tức thì (không qua AnimatedTheme 200ms của GetMaterialApp)
-        // để lớp giao diện phía dưới đổi màu ngay ở frame 0, lộ đường biên sóng tròn sắc nét.
-        return Theme(
-          data: isDark ? AppTheme.darkTheme : AppTheme.lightTheme,
-          child: Builder(
-            builder: (context) {
-              final p = context.palette;
+      // Chuyển màu Dark ↔ Light thuần Flutter bằng AnimatedTheme (240ms, easeInOutCubic),
+      // tức thì (Duration.zero) khi bật Reduced Motion.
+      return AnimatedTheme(
+        data: isDark ? AppTheme.darkTheme : AppTheme.lightTheme,
+        duration: reduced ? Duration.zero : _themeTransitionDuration,
+        curve: Curves.easeInOutCubic,
+        child: Builder(
+          builder: (context) {
+            final p = context.palette;
 
               return LayoutBuilder(
                 builder: (context, constraints) {
@@ -391,8 +365,7 @@ class _DashboardViewState extends State<DashboardView> {
             },
           ),
         );
-      }),
-    );
+    });
   }
 
   Widget _buildSidebarContent(
@@ -768,12 +741,11 @@ class _DashboardViewState extends State<DashboardView> {
               onTap: controller.toggleSound,
             ),
             const SizedBox(width: 4),
-            // Item 9: Nút đổi Dark/Light có hiệu ứng Circular Reveal + xoay/fade icon Sun/Moon
+            // Nút đổi Dark/Light với hiệu ứng xoay/fade nhẹ (240ms) cho icon Sun ↔ Moon
             _AnimatedThemeToggleButton(
-              key: _themeBtnKey,
               isDark: isDark,
               reducedMotion: reduced,
-              onTap: () => _toggleThemeWithReveal(),
+              onTap: () => _toggleTheme(),
             ),
             const SizedBox(width: 4),
             EnterpriseIconButton(
@@ -1219,7 +1191,6 @@ class _AnimatedThemeToggleButton extends StatefulWidget {
   final VoidCallback onTap;
 
   const _AnimatedThemeToggleButton({
-    super.key,
     required this.isDark,
     required this.reducedMotion,
     required this.onTap,
@@ -1234,13 +1205,14 @@ class _AnimatedThemeToggleButtonState
     extends State<_AnimatedThemeToggleButton> {
   bool _hovered = false;
   bool _pressed = false;
-  bool? _lastIsDark;
+  Color? _lastPageBg;
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final bool themeFlipped = _lastIsDark != null && _lastIsDark != p.isDark;
-    _lastIsDark = p.isDark;
+    final bool themeTransitioning =
+        _lastPageBg != null && _lastPageBg != p.pageBg;
+    _lastPageBg = p.pageBg;
     final reduced =
         widget.reducedMotion || MediaQuery.disableAnimationsOf(context);
     final Color bgColor = _pressed
@@ -1279,7 +1251,7 @@ class _AnimatedThemeToggleButtonState
                 reduced ? Duration.zero : const Duration(milliseconds: 95),
             curve: Curves.easeOutCubic,
             child: AnimatedContainer(
-              duration: (reduced || themeFlipped)
+              duration: (reduced || themeTransitioning)
                   ? Duration.zero
                   : const Duration(milliseconds: 160),
               curve: Curves.easeOutCubic,
@@ -1294,14 +1266,14 @@ class _AnimatedThemeToggleButtonState
               child: reduced
                   ? iconWidget
                   : AnimatedSwitcher(
-                      duration: CircularThemeReveal.transitionDuration,
+                      duration: const Duration(milliseconds: 240),
                       switchInCurve: Curves.easeInOutCubic,
                       switchOutCurve: Curves.easeInOutCubic,
                       transitionBuilder: (child, animation) {
                         return FadeTransition(
                           opacity: animation,
                           child: ScaleTransition(
-                            scale: Tween<double>(begin: 0.82, end: 1.0)
+                            scale: Tween<double>(begin: 0.84, end: 1.0)
                                 .animate(animation),
                             child: RotationTransition(
                               turns: Tween<double>(begin: -0.16, end: 0.0)

@@ -5,13 +5,11 @@ import 'package:get/get.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:pbl4_app/app/services/signalr_service.dart';
 import 'package:pbl4_app/core/services/app_settings_storage.dart';
-import 'package:pbl4_app/core/services/browser_platform.dart';
 import 'package:pbl4_app/core/theme/app_theme.dart';
 import 'package:pbl4_app/modules/dashboard/controllers/dashboard_controller.dart';
 import 'package:pbl4_app/modules/dashboard/views/dashboard_view.dart';
 import 'package:pbl4_app/modules/dashboard/widgets/combined_chart_and_logs_column.dart';
 import 'package:pbl4_app/modules/dashboard/widgets/status_and_metrics_column.dart';
-import 'package:pbl4_app/widgets/circular_theme_reveal.dart';
 
 void main() {
   setUpAll(() {
@@ -249,7 +247,7 @@ void main() {
 
 
   testWidgets(
-      'Theme switch (non-View-Transitions fallback): 220ms fade overlay from Topbar & Settings, instant under Reduced Motion',
+      'AnimatedTheme smoothly transitions Dark <-> Light (240ms easeInOutCubic) and switches instantaneously under Reduced Motion',
       (WidgetTester tester) async {
     tester.view.physicalSize = const Size(1440, 900);
     tester.view.devicePixelRatio = 1.0;
@@ -272,56 +270,76 @@ void main() {
     );
     await tester.pump();
 
-    final overlay = find.byKey(CircularThemeReveal.fadeOverlayKey);
+    // Verify DashboardView's AnimatedTheme uses 240ms + Curves.easeInOutCubic
+    final dashboardAnimatedThemeFinder = find.descendant(
+      of: find.byType(DashboardView),
+      matching: find.byType(AnimatedTheme),
+    );
+    expect(dashboardAnimatedThemeFinder, findsOneWidget);
+    final animTheme =
+        tester.widget<AnimatedTheme>(dashboardAnimatedThemeFinder);
+    expect(animTheme.duration, const Duration(milliseconds: 240));
+    expect(animTheme.curve, Curves.easeInOutCubic);
+
     expect(controller.isDarkMode.value, true);
     expect(
       tester.widget<Scaffold>(find.byType(Scaffold)).backgroundColor,
       AppPalette.dark.pageBg,
     );
-    expect(overlay, findsNothing);
 
-    // 1. Topbar toggle -> theme applied immediately, 220ms fade overlay runs then disappears
+    // 1. Tap Topbar Sun/Moon button -> smoothly interpolates across 240ms
     await tester.tap(find.byIcon(Icons.light_mode_outlined));
+    await tester.pump();
+    expect(controller.isDarkMode.value, false);
+
+    // Mid-transition at 120ms: Scaffold background is strictly between dark and light colors
+    await tester.pump(const Duration(milliseconds: 120));
+    final midColor =
+        tester.widget<Scaffold>(find.byType(Scaffold)).backgroundColor;
+    expect(midColor, isNot(AppPalette.dark.pageBg));
+    expect(midColor, isNot(AppPalette.light.pageBg));
+
+    // After full 240ms: reaches exact Light Mode background
+    await tester.pump(const Duration(milliseconds: 140));
+    expect(
+      tester.widget<Scaffold>(find.byType(Scaffold)).backgroundColor,
+      AppPalette.light.pageBg,
+    );
+
+    // 2. Settings tab displays updated 240ms copy & tapping Dark card transitions back smoothly
+    controller.selectTab(DashboardNavTab.settings);
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        'Chuyển chủ đề sáng/tối mượt mà (240ms) và tùy chỉnh mức độ chuyển động.',
+      ),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text('Tối (Dark)'));
+    await tester.pump();
+    expect(controller.isDarkMode.value, true);
+    await tester.pump(const Duration(milliseconds: 260));
+    expect(
+      tester.widget<Scaffold>(find.byType(Scaffold)).backgroundColor,
+      AppPalette.dark.pageBg,
+    );
+
+    // 3. Reduced Motion enabled -> AnimatedTheme duration becomes Duration.zero (instant switch)
+    controller.setReducedMotion(true);
+    await tester.pump();
+    expect(
+      tester.widget<AnimatedTheme>(dashboardAnimatedThemeFinder).duration,
+      Duration.zero,
+    );
+
+    await tester.tap(find.text('Sáng (Light)'));
     await tester.pump();
     expect(controller.isDarkMode.value, false);
     expect(
       tester.widget<Scaffold>(find.byType(Scaffold)).backgroundColor,
       AppPalette.light.pageBg,
     );
-    expect(overlay, findsOneWidget);
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(overlay, findsOneWidget);
-    await tester.pump(const Duration(milliseconds: 160));
-    await tester.pump();
-    expect(overlay, findsNothing);
-
-    // 2. Settings copy updated (500ms, no feathered/550ms wording) & card tap switches theme
-    controller.selectTab(DashboardNavTab.settings);
-    await tester.pumpAndSettle();
-    expect(
-      find.text(
-        'Chuyển chủ đề sáng/tối dạng vòng tròn mượt (500ms) và tùy chỉnh mức độ chuyển động',
-      ),
-      findsOneWidget,
-    );
-    expect(find.textContaining('550ms'), findsNothing);
-    expect(find.textContaining('mép mờ'), findsNothing);
-
-    await tester.tap(find.text('Tối (Dark)'));
-    await tester.pump();
-    expect(controller.isDarkMode.value, true);
-    expect(overlay, findsOneWidget);
-    await tester.pump(const Duration(milliseconds: 300));
-    await tester.pump();
-    expect(overlay, findsNothing);
-
-    // 3. Reduced Motion -> instant switch, no overlay at all
-    controller.setReducedMotion(true);
-    await tester.pump();
-    await tester.tap(find.text('Sáng (Light)'));
-    await tester.pump();
-    expect(controller.isDarkMode.value, false);
-    expect(overlay, findsNothing);
 
     if (Get.isRegistered<SignalRService>()) {
       await Get.find<SignalRService>().stopConnection();
@@ -329,83 +347,4 @@ void main() {
     controller.onClose();
     Get.reset();
   });
-
-  testWidgets(
-      'CircularThemeReveal uses CSS View Transitions clip-path circle (500ms, cubic-bezier(0.65,0,0.35,1)) from click origin',
-      (WidgetTester tester) async {
-    final fake = _FakeViewTransitionPlatform();
-    final key = GlobalKey<CircularThemeRevealState>();
-
-    await tester.pumpWidget(
-      MaterialApp(
-        home: CircularThemeReveal(
-          key: key,
-          platform: fake,
-          child: const Scaffold(body: Text('content')),
-        ),
-      ),
-    );
-
-    var applied = 0;
-    final future = key.currentState!.switchTheme(
-      globalOrigin: const Offset(320, 140),
-      reducedMotion: false,
-      onApplyTheme: () => applied++,
-    );
-    for (var i = 0; i < 4; i++) {
-      await tester.pump();
-    }
-    await future;
-
-    expect(fake.calls, 1);
-    expect(fake.lastX, 320);
-    expect(fake.lastY, 140);
-    expect(fake.lastDurationMs, 500);
-    expect(fake.lastEasing, 'cubic-bezier(0.65, 0, 0.35, 1)');
-    expect(applied, 1);
-    // View Transitions path: no Flutter-side overlay at all
-    expect(find.byKey(CircularThemeReveal.fadeOverlayKey), findsNothing);
-
-    // Reduced Motion -> never calls the browser transition
-    final before = fake.calls;
-    final f2 = key.currentState!.switchTheme(
-      globalOrigin: const Offset(10, 10),
-      reducedMotion: true,
-      onApplyTheme: () => applied++,
-    );
-    await f2;
-    expect(fake.calls, before);
-    expect(applied, 2);
-  });
-}
-
-class _FakeViewTransitionPlatform implements BrowserPlatform {
-  int calls = 0;
-  double? lastX;
-  double? lastY;
-  int? lastDurationMs;
-  String? lastEasing;
-
-  @override
-  bool get supportsViewTransitions => true;
-
-  @override
-  Future<bool> runThemeViewTransition({
-    required double x,
-    required double y,
-    required Future<void> Function() applyTheme,
-    int durationMs = 500,
-    String easing = 'cubic-bezier(0.65, 0, 0.35, 1)',
-  }) async {
-    calls++;
-    lastX = x;
-    lastY = y;
-    lastDurationMs = durationMs;
-    lastEasing = easing;
-    await applyTheme();
-    return true;
-  }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

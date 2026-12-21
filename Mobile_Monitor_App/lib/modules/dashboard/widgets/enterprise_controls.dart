@@ -145,7 +145,7 @@ class _ExecutiveCardState extends State<ExecutiveCard>
     with SingleTickerProviderStateMixin {
   bool _hovered = false;
   bool _pressed = false;
-  bool? _lastIsDark;
+  Color? _lastCardBg;
   AnimationController? _pulseCtrl;
 
   @override
@@ -188,11 +188,14 @@ class _ExecutiveCardState extends State<ExecutiveCard>
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final bool themeFlipped = _lastIsDark != null && _lastIsDark != p.isDark;
-    _lastIsDark = p.isDark;
+    // Khi AnimatedTheme đang nội suy màu nền theo từng frame (240ms), cho thẻ bám sát trực tiếp
+    // mà không trễ kép với AnimatedContainer (hover 150ms / glow 300ms vẫn chạy mượt bình thường).
+    final bool themeTransitioning =
+        _lastCardBg != null && _lastCardBg != p.cardGradientStart;
+    _lastCardBg = p.cardGradientStart;
     final interactive = widget.onTap != null;
     final glow = widget.glowColor;
-    final animDur = (widget.reducedMotion || themeFlipped)
+    final animDur = (widget.reducedMotion || themeTransitioning)
         ? Duration.zero
         : (glow != null
             ? const Duration(milliseconds: 300)

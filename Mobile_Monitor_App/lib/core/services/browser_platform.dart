@@ -25,23 +25,4 @@ abstract class BrowserPlatform {
 
   /// Mở URL (tab mới) hoặc tải xuống nếu [download] = true.
   void openUrl(String url, {bool download = false, String? fileName});
-
-  /// Trình duyệt có hỗ trợ CSS View Transitions API (`document.startViewTransition`) hay không.
-  bool get supportsViewTransitions;
-
-  /// Chạy hiệu ứng đổi chủ đề dạng vòng tròn sắc nét bằng CSS View Transitions:
-  /// `::view-transition-new(root)` animate `clip-path: circle(0px at x y)` →
-  /// `circle(endRadius at x y)` với `endRadius = hypot(max(x, W - x), max(y, H - y))`.
-  ///
-  /// [applyTheme] được gọi bên trong callback của `startViewTransition` và phải hoàn tất
-  /// (kể cả đợi Flutter vẽ xong frame mới) trước khi trình duyệt chụp lớp "new".
-  /// Trả về `true` nếu [applyTheme] đã được gọi (theme đã đổi); `false` nếu không thể chạy
-  /// transition và [applyTheme] CHƯA được gọi (caller phải tự xử lý fallback).
-  Future<bool> runThemeViewTransition({
-    required double x,
-    required double y,
-    required Future<void> Function() applyTheme,
-    int durationMs = 500,
-    String easing = 'cubic-bezier(0.65, 0, 0.35, 1)',
-  });
 }

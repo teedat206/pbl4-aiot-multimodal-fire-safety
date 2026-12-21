@@ -3,7 +3,6 @@ import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import '../../../core/constants/app_constants.dart';
 import '../../../core/theme/app_theme.dart';
-import '../../../widgets/circular_theme_reveal.dart';
 import '../controllers/dashboard_controller.dart';
 import 'enterprise_controls.dart';
 
@@ -403,7 +402,7 @@ class _SettingsViewState extends State<SettingsView> {
             icon: Icons.palette_outlined,
             title: '2. Giao diện & Hiệu ứng',
             subtitle:
-                'Chuyển chủ đề sáng/tối dạng vòng tròn mượt (500ms) và tùy chỉnh mức độ chuyển động',
+                'Chuyển chủ đề sáng/tối mượt mà (240ms) và tùy chỉnh mức độ chuyển động.',
           ),
           const SizedBox(height: 14),
 
@@ -425,18 +424,8 @@ class _SettingsViewState extends State<SettingsView> {
                   icon: Icons.dark_mode_outlined,
                   selected: isDark,
                   reducedMotion: reduced,
-                  onTapWithOrigin: (origin) {
-                    if (isDark) return;
-                    final reveal = CircularThemeReveal.maybeOf(context);
-                    if (reveal == null || reduced) {
-                      ctrl.setDarkMode(true);
-                    } else {
-                      reveal.switchTheme(
-                        globalOrigin: origin,
-                        reducedMotion: reduced,
-                        onApplyTheme: () => ctrl.setDarkMode(true),
-                      );
-                    }
+                  onTap: () {
+                    if (!isDark) ctrl.setDarkMode(true);
                   },
                 ),
               ),
@@ -448,18 +437,8 @@ class _SettingsViewState extends State<SettingsView> {
                   icon: Icons.light_mode_outlined,
                   selected: !isDark,
                   reducedMotion: reduced,
-                  onTapWithOrigin: (origin) {
-                    if (!isDark) return;
-                    final reveal = CircularThemeReveal.maybeOf(context);
-                    if (reveal == null || reduced) {
-                      ctrl.setDarkMode(false);
-                    } else {
-                      reveal.switchTheme(
-                        globalOrigin: origin,
-                        reducedMotion: reduced,
-                        onApplyTheme: () => ctrl.setDarkMode(false),
-                      );
-                    }
+                  onTap: () {
+                    if (isDark) ctrl.setDarkMode(false);
                   },
                 ),
               ),
@@ -1013,7 +992,7 @@ class _ThemeOptionCard extends StatefulWidget {
   final IconData icon;
   final bool selected;
   final bool reducedMotion;
-  final void Function(Offset? globalOrigin) onTapWithOrigin;
+  final VoidCallback onTap;
 
   const _ThemeOptionCard({
     required this.label,
@@ -1021,7 +1000,7 @@ class _ThemeOptionCard extends StatefulWidget {
     required this.icon,
     required this.selected,
     required this.reducedMotion,
-    required this.onTapWithOrigin,
+    required this.onTap,
   });
 
   @override
@@ -1031,13 +1010,14 @@ class _ThemeOptionCard extends StatefulWidget {
 class _ThemeOptionCardState extends State<_ThemeOptionCard> {
   bool _hovered = false;
   bool _pressed = false;
-  bool? _lastIsDark;
+  Color? _lastPageBg;
 
   @override
   Widget build(BuildContext context) {
     final p = context.palette;
-    final bool themeFlipped = _lastIsDark != null && _lastIsDark != p.isDark;
-    _lastIsDark = p.isDark;
+    final bool themeTransitioning =
+        _lastPageBg != null && _lastPageBg != p.pageBg;
+    _lastPageBg = p.pageBg;
     final bool reduced =
         widget.reducedMotion || MediaQuery.disableAnimationsOf(context);
 
@@ -1070,16 +1050,14 @@ class _ThemeOptionCardState extends State<_ThemeOptionCard> {
       child: GestureDetector(
         onTapDown: (_) => setState(() => _pressed = true),
         onTapCancel: () => setState(() => _pressed = false),
-        onTapUp: (details) {
-          setState(() => _pressed = false);
-          widget.onTapWithOrigin(details.globalPosition);
-        },
+        onTapUp: (_) => setState(() => _pressed = false),
+        onTap: widget.onTap,
         child: AnimatedScale(
           scale: _pressed ? 0.972 : 1.0,
           duration: reduced ? Duration.zero : const Duration(milliseconds: 105),
           curve: Curves.easeOutCubic,
           child: AnimatedContainer(
-            duration: (reduced || themeFlipped)
+            duration: (reduced || themeTransitioning)
                 ? Duration.zero
                 : const Duration(milliseconds: 180),
             curve: Curves.easeOutCubic,

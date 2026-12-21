@@ -4,19 +4,6 @@ import 'package:web/web.dart' as web;
 
 import 'browser_platform.dart';
 
-/// Hàm JS định nghĩa trong `web/index.html` (CSS View Transitions + `clip-path: circle`).
-@JS('pbl4SupportsThemeTransition')
-external JSBoolean _jsSupportsThemeTransition();
-
-@JS('pbl4ThemeTransition')
-external JSPromise<JSBoolean> _jsThemeTransition(
-  JSNumber x,
-  JSNumber y,
-  JSNumber durationMs,
-  JSString easing,
-  JSFunction apply,
-);
-
 /// Triển khai thật trên trình duyệt bằng `package:web` + `dart:js_interop`
 /// (tương thích dart2js & Wasm). Mọi lời gọi đều bọc try/catch để không làm sập app.
 class BrowserAlertBridge implements BrowserPlatform {
@@ -131,43 +118,5 @@ class BrowserAlertBridge implements BrowserPlatform {
       }
       anchor.click();
     } catch (_) {}
-  }
-
-  @override
-  bool get supportsViewTransitions {
-    try {
-      return _jsSupportsThemeTransition().toDart;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  @override
-  Future<bool> runThemeViewTransition({
-    required double x,
-    required double y,
-    required Future<void> Function() applyTheme,
-    int durationMs = 500,
-    String easing = 'cubic-bezier(0.65, 0, 0.35, 1)',
-  }) async {
-    var applied = false;
-    Future<void> wrapped() async {
-      applied = true;
-      await applyTheme();
-    }
-
-    try {
-      final JSFunction callback = (() => wrapped().toJS).toJS;
-      await _jsThemeTransition(
-        x.toJS,
-        y.toJS,
-        durationMs.toJS,
-        easing.toJS,
-        callback,
-      ).toDart;
-    } catch (_) {
-      // Transition lỗi giữa chừng: nếu theme đã đổi thì coi như xong, ngược lại để caller fallback
-    }
-    return applied;
   }
 }
