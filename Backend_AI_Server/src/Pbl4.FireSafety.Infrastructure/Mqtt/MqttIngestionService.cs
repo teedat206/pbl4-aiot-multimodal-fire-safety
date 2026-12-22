@@ -40,12 +40,10 @@ public class MqttIngestionService : BackgroundService
     private readonly ConcurrentDictionary<string, (VisionPayloadDto Payload, DateTime ReceivedUtc)> _latestVisionByDevice = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, (TelemetryPayloadDto Payload, DateTime ReceivedUtc)> _latestTelemetryByDevice = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, (int Level, DateTime LoggedUtc)> _lastRfStatusByDevice = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, (int LastLevel, DateTime LastCaptureUtc)> _lastSnapshotStateByDevice = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SnapshotCaptureCoordinator _snapshotCoordinator = new();
     private static readonly TimeSpan VisionFreshnessWindow = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan TelemetryFreshnessWindow = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan RfStatusPeriodicLogInterval = TimeSpan.FromSeconds(5);
-    private static readonly TimeSpan SnapshotCooldownWindow = TimeSpan.FromSeconds(10);
-    private static readonly TimeSpan SnapshotInlineWaitBudget = TimeSpan.FromMilliseconds(400);
     private static readonly TimeSpan TelemetryStaleWindow = TimeSpan.FromSeconds(10);
     private static readonly string[] TempKeys = ["temp", "temp_c", "temperature"];
     private static readonly string[] HumidityKeys = ["humidity", "humidity_pct", "hum"];
@@ -55,7 +53,6 @@ public class MqttIngestionService : BackgroundService
     private readonly ConcurrentDictionary<string, TelemetryBroadcastDto> _lastBroadcastByDevice = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, int> _lastEvaluatedLevelByDevice = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, DateTime> _lastAlertTimeByDevice = new(StringComparer.OrdinalIgnoreCase);
-    private readonly ConcurrentDictionary<string, byte> _snapshotInFlightByDevice = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _levelEvaluationLock = new();
     private IMqttClient? _mqttClient;
 
@@ -420,23 +417,31 @@ public class MqttIngestionService : BackgroundService
             var frameLevel = Math.Clamp((int)fusionResult.FinalClass, 3, 4);
             var frameStatusLevel = $"T{frameLevel}";
             var frameEventId = CreateEventId(deviceId, utcNowFrame);
-            var (frameSnapUrl, frameCapturedAt, framePendingTask) = await ResolveSnapshotNonBlockingAsync(
+            var frameYoloClass = detection.MaxFireConfidence >= detection.MaxSmokeConfidence
+                ? (int)YoloVisionClass.Fire
+                : (int)YoloVisionClass.Smoke;
+            var frameYoloConf = Math.Max(detection.MaxFireConfidence, detection.MaxSmokeConfidence);
+            var frameSnap = await ResolveSnapshotNonBlockingAsync(
                 deviceId,
                 frameLevel,
                 frameStatusLevel,
+                visionDetected: frameYoloConf > 0f,
+                yoloClass: frameYoloClass,
+                yoloConf: frameYoloConf,
+                alertEventId: frameEventId,
                 utcNowFrame);
 
             await PersistAndBroadcastVisionAlertAsync(
                 deviceId,
-                frameEventId,
+                frameSnap.EventId ?? frameEventId,
                 frameStatusLevel,
                 fusionResult.FinalClass,
                 sensorConf,
                 detection.MaxFireConfidence,
                 fusionResult.Explanation,
-                frameSnapUrl,
-                frameCapturedAt,
-                framePendingTask,
+                frameSnap.SnapshotUrl,
+                frameSnap.CapturedAt,
+                frameSnap.PendingTask,
                 "CẢNH BÁO TỪ THỊ GIÁC CAMERA");
         }
     }
@@ -610,24 +615,42 @@ public class MqttIngestionService : BackgroundService
                 aiVisionStatus,
                 _aiModelOptions);
 
-            var (snapshotUrl, capturedAt, pendingCaptureTask) = await ResolveSnapshotNonBlockingAsync(
+            var snap = await ResolveSnapshotNonBlockingAsync(
                 deviceId,
                 evalResult.Level,
                 statusLevel,
+                visionDto.Detected,
+                effectiveYoloClass,
+                visionDto.YoloConf,
+                eventId,
                 utcNow);
 
             await PersistAndBroadcastVisionAlertAsync(
                 deviceId,
-                eventId,
+                snap.EventId ?? eventId,
                 statusLevel,
                 (FireRiskClass)evalResult.Level,
                 sensorAiResult.Confidence,
                 fireConf > 0f ? fireConf : smokeConf,
                 decisionText,
-                snapshotUrl,
-                capturedAt,
-                pendingCaptureTask,
+                snap.SnapshotUrl,
+                snap.CapturedAt,
+                snap.PendingTask,
                 "CẢNH BÁO TỪ AI VISION");
+        }
+        else if (evalResult.Level == 0)
+        {
+            // Cho phép kích hoạt sớm chụp ảnh kiểm chứng T0 (KHÔNG báo động, KHÔNG phát ReceiveAlert, KHÔNG ghi AlertEvent)
+            // hoặc xóa ảnh kiểm chứng nếu yolo_class == 0
+            _ = await ResolveSnapshotNonBlockingAsync(
+                deviceId,
+                level: 0,
+                statusLevel: "T0",
+                visionDto.Detected,
+                effectiveYoloClass,
+                visionDto.YoloConf,
+                alertEventId: null,
+                utcNow);
         }
 
         await PublishRfStatusAsync(
@@ -654,7 +677,7 @@ public class MqttIngestionService : BackgroundService
         string message,
         string? snapshotUrl,
         string? capturedAt,
-        Task<string?>? pendingCaptureTask,
+        Task<SnapshotCompletionResult?>? pendingCaptureTask,
         string logTag)
     {
         try
@@ -985,17 +1008,25 @@ public class MqttIngestionService : BackgroundService
                 TempThresholdC = thresholds.TempThresholdC
             };
 
-            var (snapshotUrl, capturedAt, pendingCaptureTask) = await ResolveSnapshotNonBlockingAsync(
+            var snap = await ResolveSnapshotNonBlockingAsync(
                 payload.DeviceId,
                 evalResult.Level,
                 statusLevel,
+                visionDetected,
+                effectiveYoloClass,
+                visionConf,
+                eventId,
                 utcNow);
 
-            // T0 tuyệt đối không gắn snapshotUrl cũ
+            // T0 bình thường (không có ảnh kiểm chứng) => snapshotUrl = null;
+            // T0 kiểm chứng (AI thấy lửa/khói nhưng bị Anti-False-Alarm chặn) => gắn snapshotUrl + snapshotLevel="T0" + isFalseAlarmSnapshot=true
             var telemetryBroadcast = baseBroadcast with
             {
-                SnapshotUrl = evalResult.Level <= 0 ? null : snapshotUrl,
-                CapturedAt = evalResult.Level <= 0 ? null : capturedAt
+                EventId = snap.EventId ?? baseBroadcast.EventId,
+                SnapshotUrl = snap.SnapshotUrl,
+                CapturedAt = snap.CapturedAt,
+                SnapshotLevel = snap.SnapshotLevel,
+                IsFalseAlarmSnapshot = snap.IsFalseAlarmSnapshot
             };
             _lastBroadcastByDevice[payload.DeviceId] = telemetryBroadcast;
             await _hubService.BroadcastTelemetryAsync(telemetryBroadcast);
@@ -1006,15 +1037,15 @@ public class MqttIngestionService : BackgroundService
                 alertBroadcast = new AlertBroadcastDto
                 {
                     AlertId = alertEvent?.Id ?? 0,
-                    EventId = eventId ?? CreateEventId(payload.DeviceId, utcNow),
+                    EventId = snap.EventId ?? eventId ?? CreateEventId(payload.DeviceId, utcNow),
                     DeviceId = payload.DeviceId,
                     StatusLevel = statusLevel,
                     TriggerClass = effectiveRiskClass,
                     SensorConfidence = sensorAiResult.Confidence,
                     VisionConfidence = (float)yoloFireConf,
                     Message = decisionText,
-                    SnapshotUrl = snapshotUrl,
-                    CapturedAt = capturedAt,
+                    SnapshotUrl = snap.SnapshotUrl,
+                    CapturedAt = snap.CapturedAt,
                     TimestampUtc = utcNow
                 };
 
@@ -1022,9 +1053,9 @@ public class MqttIngestionService : BackgroundService
             }
 
             // Nếu AI Server phản hồi chậm (>400ms nhưng <7s qua 4G), hoàn tất nền và phát bù đúng eventId/snapshotUrl/capturedAt
-            if (evalResult.Level > 0 && pendingCaptureTask != null)
+            if (snap.PendingTask != null)
             {
-                _ = CompletePendingSnapshotAndBroadcastAsync(pendingCaptureTask, baseBroadcast, alertBroadcast);
+                _ = CompletePendingSnapshotAndBroadcastAsync(snap.PendingTask, baseBroadcast, alertBroadcast);
             }
         }
 
@@ -1105,6 +1136,7 @@ public class MqttIngestionService : BackgroundService
 
                     _lastEvaluatedLevelByDevice.TryRemove(kv.Key, out _);
                     _lastAlertTimeByDevice.TryRemove(kv.Key, out _);
+                    _snapshotCoordinator.ClearDevice(kv.Key);
 
                     _logger.LogWarning(
                         "📴 [OFFLINE/STALE] Thiết bị [{DeviceId}] không gửi telemetry mới trong {Age:F1}s (>{Max}s). Gắn cờ isStale=true gửi Webapp 1 lần, ngừng đẩy số cũ.",
@@ -1121,6 +1153,8 @@ public class MqttIngestionService : BackgroundService
                             EventId = null,
                             SnapshotUrl = null,
                             CapturedAt = null,
+                            SnapshotLevel = null,
+                            IsFalseAlarmSnapshot = false,
                             IsStale = true,
                             DeviceOnline = false
                         };
@@ -1142,123 +1176,87 @@ public class MqttIngestionService : BackgroundService
         return $"evt_{cleanDevice}_{utcNow:yyyyMMddHHmmss}_{suffix}";
     }
 
-    private async Task<(string? SnapshotUrl, string? CapturedAt, Task<string?>? PendingTask)> ResolveSnapshotNonBlockingAsync(
+    private Task<SnapshotResolutionResult> ResolveSnapshotNonBlockingAsync(
         string deviceId,
         int level,
         string statusLevel,
+        bool visionDetected,
+        int yoloClass,
+        float yoloConf,
+        string? alertEventId,
         DateTime utcNow)
     {
-        // T0: KHÔNG gọi chụp ảnh, reset mốc level để lần chuyển sang T1-T4 tiếp theo chụp ngay
-        if (level <= 0)
-        {
-            if (_lastSnapshotStateByDevice.TryGetValue(deviceId, out var prevState) && prevState.LastLevel != 0)
-            {
-                _lastSnapshotStateByDevice[deviceId] = (0, prevState.LastCaptureUtc);
-            }
-            return (null, null, null);
-        }
+        var minVerificationConf = SnapshotCaptureCoordinator.ResolveVerificationMinConfidence(
+            _aiModelOptions.YoloConfidenceThreshold);
 
-        if (_snapshotClient == null)
-        {
-            return (null, null, null);
-        }
-
-        // Chống spam: chỉ gọi chụp khi trạng thái vừa đổi mức HOẶC đã quá 10 giây kể từ lần chụp thành công trước
-        var shouldCapture = !_lastSnapshotStateByDevice.TryGetValue(deviceId, out var prev) ||
-                            prev.LastLevel != level ||
-                            (utcNow - prev.LastCaptureUtc) >= SnapshotCooldownWindow;
-
-        if (!shouldCapture)
-        {
-            return (null, null, null);
-        }
-
-        // Tránh bắn 2 POST /internal/snapshot song song trong cùng 1 giây cho cùng deviceId
-        if (!_snapshotInFlightByDevice.TryAdd(deviceId, 0))
-        {
-            return (null, null, null);
-        }
-
-        var captureTask = ExecuteSnapshotCaptureAsync(deviceId, level, statusLevel);
-        var completed = await Task.WhenAny(captureTask, Task.Delay(SnapshotInlineWaitBudget));
-
-        if (completed == captureTask)
-        {
-            var fileName = await captureTask;
-            if (string.IsNullOrWhiteSpace(fileName))
-            {
-                return (null, null, null);
-            }
-
-            return ($"/api/snapshots/{fileName}", DateTimeOffset.Now.ToString("O"), null);
-        }
-
-        return (null, null, captureTask);
-    }
-
-    private async Task<string?> ExecuteSnapshotCaptureAsync(string deviceId, int level, string statusLevel)
-    {
-        try
-        {
-            // Luôn gửi use_annotated = true cho các cảnh báo T1–T4
-            var fileName = await _snapshotClient!.CaptureSnapshotAsync(statusLevel, useAnnotated: true);
-            if (!string.IsNullOrWhiteSpace(fileName))
-            {
-                _lastSnapshotStateByDevice[deviceId] = (level, DateTime.UtcNow);
-                return fileName;
-            }
-
-            // Nếu lỗi/timeout từ AI Server: chỉ đặt backoff ngắn 3s thay vì khóa hẳn 10s
-            _lastSnapshotStateByDevice[deviceId] = (level, DateTime.UtcNow - SnapshotCooldownWindow + TimeSpan.FromSeconds(3));
-            return null;
-        }
-        finally
-        {
-            _snapshotInFlightByDevice.TryRemove(deviceId, out _);
-        }
+        return _snapshotCoordinator.ResolveAsync(
+            _snapshotClient,
+            deviceId,
+            level,
+            statusLevel,
+            visionDetected,
+            yoloClass,
+            yoloConf,
+            minVerificationConf,
+            alertEventId,
+            CreateEventId,
+            utcNow);
     }
 
     private async Task CompletePendingSnapshotAndBroadcastAsync(
-        Task<string?> pendingCaptureTask,
+        Task<SnapshotCompletionResult?> pendingCaptureTask,
         TelemetryBroadcastDto? baseBroadcast,
         AlertBroadcastDto? baseAlert)
     {
         var deviceId = baseBroadcast?.DeviceId ?? baseAlert?.DeviceId ?? "unknown";
         try
         {
-            var fileName = await pendingCaptureTask;
-            if (string.IsNullOrWhiteSpace(fileName) || _hubService == null)
+            var completion = await pendingCaptureTask;
+            if (completion == null || _hubService == null)
             {
                 return;
             }
 
-            // Không phát bù snapshot cũ nếu thiết bị hiện tại đã hạ về T0
-            if ((baseBroadcast != null && string.Equals(baseBroadcast.StatusLevel, "T0", StringComparison.OrdinalIgnoreCase)) ||
-                (_lastEvaluatedLevelByDevice.TryGetValue(deviceId, out var currentLevel) && currentLevel <= 0))
-            {
-                return;
-            }
+            var currentLevel = _lastEvaluatedLevelByDevice.TryGetValue(deviceId, out var lvl) ? lvl : 0;
 
-            var snapshotUrl = $"/api/snapshots/{fileName}";
-            var capturedAt = DateTimeOffset.Now.ToString("O");
+            if (completion.IsFalseAlarmSnapshot)
+            {
+                // Chỉ phát bù ảnh kiểm chứng T0 nếu thiết bị hiện vẫn ở T0 và camera vẫn đang phát hiện đúng lớp đó
+                if (currentLevel > 0 || !_snapshotCoordinator.HasActiveHeldT0ForClass(deviceId, completion.CapturedYoloClass))
+                {
+                    return;
+                }
+            }
+            else
+            {
+                // Không phát bù snapshot T1–T4 cũ nếu thiết bị hiện tại đã hạ về T0
+                if (currentLevel <= 0)
+                {
+                    return;
+                }
+            }
 
             if (baseBroadcast != null)
             {
                 var updatedBroadcast = baseBroadcast with
                 {
-                    Timestamp = capturedAt,
-                    SnapshotUrl = snapshotUrl,
-                    CapturedAt = capturedAt
+                    Timestamp = completion.CapturedAt,
+                    EventId = completion.EventId,
+                    SnapshotUrl = completion.SnapshotUrl,
+                    CapturedAt = completion.CapturedAt,
+                    SnapshotLevel = completion.SnapshotLevel,
+                    IsFalseAlarmSnapshot = completion.IsFalseAlarmSnapshot
                 };
                 await _hubService.BroadcastTelemetryAsync(updatedBroadcast);
             }
 
-            if (baseAlert != null)
+            if (!completion.IsFalseAlarmSnapshot && baseAlert != null)
             {
                 var updatedAlert = baseAlert with
                 {
-                    SnapshotUrl = snapshotUrl,
-                    CapturedAt = capturedAt
+                    EventId = completion.EventId,
+                    SnapshotUrl = completion.SnapshotUrl,
+                    CapturedAt = completion.CapturedAt
                 };
                 await _hubService.BroadcastAlertAsync(updatedAlert);
             }

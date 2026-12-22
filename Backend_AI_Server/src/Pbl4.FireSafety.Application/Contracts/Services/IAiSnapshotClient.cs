@@ -7,8 +7,12 @@ namespace Pbl4.FireSafety.Application.Contracts.Services;
 public interface IAiSnapshotClient
 {
     /// <summary>
-    /// Gọi POST {AiServer:BaseUrl}/internal/snapshot với body { "level": "T1".."T4", "use_annotated": bool }.
-    /// Trả về tên file snapshot (VD: "snap_20261218_143005_T1.jpg") nếu thành công, hoặc null nếu lỗi/timeout.
+    /// Gọi POST {AiServer:BaseUrl}/internal/snapshot với body { "level": "T0".."T4", "use_annotated": bool, "expected_class": 1|2? }.
+    /// Trả về tên file snapshot (VD: "snap_20261218_143005_T1.jpg" hoặc "snap_20261222_163600_T0.jpg") nếu thành công, hoặc null nếu lỗi/timeout.
     /// </summary>
-    Task<string?> CaptureSnapshotAsync(string level, bool useAnnotated, CancellationToken ct = default);
+    Task<string?> CaptureSnapshotAsync(
+        string level,
+        bool useAnnotated,
+        int? expectedClass = null,
+        CancellationToken ct = default);
 }

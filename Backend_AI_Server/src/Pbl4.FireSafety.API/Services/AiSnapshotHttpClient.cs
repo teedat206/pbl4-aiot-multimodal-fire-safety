@@ -24,7 +24,8 @@ public sealed class AiSnapshotHttpClient : IAiSnapshotClient
 
     private sealed record SnapshotTriggerRequest(
         [property: JsonPropertyName("level")] string Level,
-        [property: JsonPropertyName("use_annotated")] bool UseAnnotated);
+        [property: JsonPropertyName("use_annotated")] bool UseAnnotated,
+        [property: JsonPropertyName("expected_class"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ExpectedClass = null);
 
     public AiSnapshotHttpClient(
         IHttpClientFactory httpClientFactory,
@@ -36,22 +37,28 @@ public sealed class AiSnapshotHttpClient : IAiSnapshotClient
         _logger = logger;
     }
 
-    public async Task<string?> CaptureSnapshotAsync(string level, bool useAnnotated, CancellationToken ct = default)
+    public async Task<string?> CaptureSnapshotAsync(
+        string level,
+        bool useAnnotated,
+        int? expectedClass = null,
+        CancellationToken ct = default)
     {
         var baseUrl = NormalizeBaseUrl(_aiServerOptions.CurrentValue.BaseUrl);
         var targetUrl = $"{baseUrl}/internal/snapshot";
+        var normalizedExpectedClass = expectedClass is 1 or 2 ? expectedClass : null;
         var sw = Stopwatch.StartNew();
 
         try
         {
             var client = _httpClientFactory.CreateClient(SnapshotTriggerClientName);
-            var requestBody = new SnapshotTriggerRequest(level, useAnnotated);
+            var requestBody = new SnapshotTriggerRequest(level, useAnnotated, normalizedExpectedClass);
 
             _logger.LogInformation(
-                "📸 [AI-SNAPSHOT] Gửi POST {Url} (level={Level}, use_annotated={UseAnnotated}, timeout={TimeoutSec}s)",
+                "📸 [AI-SNAPSHOT] Gửi POST {Url} (level={Level}, use_annotated={UseAnnotated}, expected_class={ExpectedClass}, timeout={TimeoutSec}s)",
                 targetUrl,
                 level,
                 useAnnotated,
+                normalizedExpectedClass?.ToString() ?? "null",
                 client.Timeout.TotalSeconds);
 
             using var response = await client.PostAsJsonAsync(targetUrl, requestBody, ct);
@@ -60,11 +67,13 @@ public sealed class AiSnapshotHttpClient : IAiSnapshotClient
             if (!response.IsSuccessStatusCode)
             {
                 _logger.LogWarning(
-                    "⚠️ [AI-SNAPSHOT] POST {Url} thất bại sau {ElapsedMs}ms | Status={StatusCode} ({Reason}) | Body={Body}",
+                    "⚠️ [AI-SNAPSHOT] POST {Url} thất bại sau {ElapsedMs}ms | Status={StatusCode} ({Reason}) | level={Level}, expected_class={ExpectedClass} | Body={Body}",
                     targetUrl,
                     sw.ElapsedMilliseconds,
                     (int)response.StatusCode,
                     response.ReasonPhrase,
+                    level,
+                    normalizedExpectedClass?.ToString() ?? "null",
                     TruncateBody(responseText));
                 return null;
             }
@@ -82,10 +91,11 @@ public sealed class AiSnapshotHttpClient : IAiSnapshotClient
             }
 
             _logger.LogInformation(
-                "✅ [AI-SNAPSHOT] POST {Url} thành công ({ElapsedMs}ms) | level={Level} | file={FileName}",
+                "✅ [AI-SNAPSHOT] POST {Url} thành công ({ElapsedMs}ms) | level={Level} | expected_class={ExpectedClass} | file={FileName}",
                 targetUrl,
                 sw.ElapsedMilliseconds,
                 level,
+                normalizedExpectedClass?.ToString() ?? "null",
                 fileName);
 
             return fileName;
@@ -94,21 +104,23 @@ public sealed class AiSnapshotHttpClient : IAiSnapshotClient
         {
             _logger.LogError(
                 ex,
-                "❌ [AI-SNAPSHOT] TIMEOUT sau {ElapsedMs}ms khi gọi POST {Url} (level={Level}, use_annotated={UseAnnotated}). Kiểm tra mạng 4G / Cloudflare Tunnel máy AI.",
+                "❌ [AI-SNAPSHOT] TIMEOUT sau {ElapsedMs}ms khi gọi POST {Url} (level={Level}, use_annotated={UseAnnotated}, expected_class={ExpectedClass}). Kiểm tra mạng 4G / Cloudflare Tunnel máy AI.",
                 sw.ElapsedMilliseconds,
                 targetUrl,
                 level,
-                useAnnotated);
+                useAnnotated,
+                normalizedExpectedClass?.ToString() ?? "null");
             return null;
         }
         catch (HttpRequestException ex)
         {
             _logger.LogError(
                 ex,
-                "❌ [AI-SNAPSHOT] LỖI KẾT NỐI/DNS/SSL sau {ElapsedMs}ms khi gọi POST {Url} (level={Level}) | HttpError={HttpError} | Status={Status} | Detail={Detail}",
+                "❌ [AI-SNAPSHOT] LỖI KẾT NỐI/DNS/SSL sau {ElapsedMs}ms khi gọi POST {Url} (level={Level}, expected_class={ExpectedClass}) | HttpError={HttpError} | Status={Status} | Detail={Detail}",
                 sw.ElapsedMilliseconds,
                 targetUrl,
                 level,
+                normalizedExpectedClass?.ToString() ?? "null",
                 ex.HttpRequestError,
                 ex.StatusCode?.ToString() ?? "none",
                 ex.InnerException?.Message ?? ex.Message);
@@ -118,10 +130,11 @@ public sealed class AiSnapshotHttpClient : IAiSnapshotClient
         {
             _logger.LogError(
                 ex,
-                "❌ [AI-SNAPSHOT] Lỗi không mong muốn sau {ElapsedMs}ms khi gọi POST {Url} (level={Level}): {Message}",
+                "❌ [AI-SNAPSHOT] Lỗi không mong muốn sau {ElapsedMs}ms khi gọi POST {Url} (level={Level}, expected_class={ExpectedClass}): {Message}",
                 sw.ElapsedMilliseconds,
                 targetUrl,
                 level,
+                normalizedExpectedClass?.ToString() ?? "null",
                 ex.Message);
             return null;
         }

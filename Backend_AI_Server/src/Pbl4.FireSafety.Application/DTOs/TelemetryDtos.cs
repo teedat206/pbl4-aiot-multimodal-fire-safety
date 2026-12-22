@@ -151,6 +151,14 @@ public record TelemetryBroadcastDto
     [JsonPropertyName("capturedAt")]
     public string? CapturedAt { get; init; }
 
+    /// <summary>Mức cảnh báo gắn với ảnh snapshot ("T0".."T4"); null nếu không có ảnh.</summary>
+    [JsonPropertyName("snapshotLevel")]
+    public string? SnapshotLevel { get; init; }
+
+    /// <summary>True nếu snapshot hiện tại là ảnh kiểm chứng T0 (AI thấy lửa/khói nhưng bị cổng Anti-False-Alarm chặn về T0).</summary>
+    [JsonPropertyName("isFalseAlarmSnapshot")]
+    public bool IsFalseAlarmSnapshot { get; init; }
+
     /// <summary>True khi thiết bị Edge mất tín hiệu (>10s không có telemetry mới); Webapp nên hiển thị offline.</summary>
     [JsonPropertyName("isStale")]
     public bool IsStale { get; init; }
