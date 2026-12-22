@@ -221,4 +221,38 @@ public static class RfAlertLevelEvaluator
             ? string.Format(ViCulture, "Nhiệt độ {0:0.0} °C duy trì cảnh báo T1 (chờ hạ dưới {1:0} °C)", tempC, releaseTempThreshold)
             : string.Format(ViCulture, "Nhiệt độ {0:0.0} °C tăng cao (cảnh báo sớm T1)", tempC);
     }
+
+    /// <summary>
+    /// Áp dụng cơ chế giữ trạng thái cảnh báo (Alert Hold / Anti-Flapping) cho các mức T2–T4
+    /// để tránh nhảy giật liên tục T3/T4 ↔ T0 khi 1–2 frame camera bị nhiễu hoặc mất detection thoáng qua.
+    /// - Luôn leo thang ngay lập tức nếu rawResult.Level cao hơn mức đang giữ.
+    /// - Không giữ trạng thái nếu gói hiện tại bị Anti-False-Alarm chặn (cảm biến vật lý bình thường + ảnh lửa giả).
+    /// - Chỉ hạ xuống T0 sau khi nhận tín hiệu T0 liên tiếp quá holdDuration (mặc định 5 giây).
+    /// </summary>
+    public static RfAlertLevelResult ApplyAlertHold(
+        RfAlertLevelResult rawResult,
+        int? activeLevel,
+        DateTime? lastAlertUtc,
+        DateTime nowUtc,
+        TimeSpan holdDuration)
+    {
+        if (rawResult.Level > 0 || rawResult.IsAntiFalseAlarmTriggered || holdDuration <= TimeSpan.Zero)
+        {
+            return rawResult;
+        }
+
+        if (activeLevel.GetValueOrDefault() >= 2 &&
+            lastAlertUtc.HasValue &&
+            (nowUtc - lastAlertUtc.Value) < holdDuration)
+        {
+            var heldLevel = activeLevel!.Value;
+            return new RfAlertLevelResult(
+                heldLevel,
+                RfLabel: 1,
+                IsAntiFalseAlarmTriggered: false,
+                T1Reason: T1TriggerReason.None);
+        }
+
+        return rawResult;
+    }
 }

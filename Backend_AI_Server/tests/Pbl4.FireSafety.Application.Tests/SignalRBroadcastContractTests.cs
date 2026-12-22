@@ -101,24 +101,36 @@ public class SignalRBroadcastContractTests
         var alertDto = new AlertBroadcastDto
         {
             AlertId = 101,
+            EventId = "evt_esp32-cam-01_20261222160000_abc123",
             DeviceId = "esp32-cam-01",
+            StatusLevel = "T4",
             TriggerClass = FireRiskClass.FireConfirmed,
             SensorConfidence = 0.95f,
             VisionConfidence = 0.98f,
             Message = "Phát hiện lửa và khói đồng thời từ camera và cảm biến",
+            SnapshotUrl = "/api/snapshots/snap_20261222_160000_T4.jpg",
+            CapturedAt = "2026-12-22T16:00:00+07:00",
             TimestampUtc = DateTime.UtcNow
         };
 
         // Act
         await fakeHub.BroadcastAlertAsync(alertDto);
+        var json = JsonSerializer.Serialize(alertDto);
 
         // Assert
         Assert.Equal(1, fakeHub.AlertCount);
         Assert.NotNull(fakeHub.LastAlert);
         Assert.Equal(101, fakeHub.LastAlert.AlertId);
+        Assert.Equal("evt_esp32-cam-01_20261222160000_abc123", fakeHub.LastAlert.EventId);
+        Assert.Equal("T4", fakeHub.LastAlert.StatusLevel);
         Assert.Equal("esp32-cam-01", fakeHub.LastAlert.DeviceId);
         Assert.Equal(FireRiskClass.FireConfirmed, fakeHub.LastAlert.TriggerClass);
         Assert.Equal(0.98f, fakeHub.LastAlert.VisionConfidence);
+        Assert.Contains("\"eventId\":\"evt_esp32-cam-01_20261222160000_abc123\"", json);
+        Assert.Contains("\"statusLevel\":\"T4\"", json);
+        Assert.Contains("\"snapshotUrl\":\"/api/snapshots/snap_20261222_160000_T4.jpg\"", json);
+        using var parsed = JsonDocument.Parse(json);
+        Assert.Equal("2026-12-22T16:00:00+07:00", parsed.RootElement.GetProperty("capturedAt").GetString());
     }
 
     [Theory]

@@ -140,8 +140,16 @@ public record TelemetryBroadcastDto
     [JsonPropertyName("decision")]
     public string Decision { get; init; } = "An toàn";
 
+    /// <summary>Mã sự kiện duy nhất cho bản tin/cảnh báo hiện tại (khớp 1-1 với snapshotUrl và ReceiveAlert).</summary>
+    [JsonPropertyName("eventId")]
+    public string? EventId { get; init; }
+
     [JsonPropertyName("snapshotUrl")]
     public string? SnapshotUrl { get; init; }
+
+    /// <summary>Thời điểm chụp ảnh snapshot (ISO-8601 có múi giờ địa phương); null nếu snapshotUrl là null.</summary>
+    [JsonPropertyName("capturedAt")]
+    public string? CapturedAt { get; init; }
 
     /// <summary>True khi thiết bị Edge mất tín hiệu (>10s không có telemetry mới); Webapp nên hiển thị offline.</summary>
     [JsonPropertyName("isStale")]

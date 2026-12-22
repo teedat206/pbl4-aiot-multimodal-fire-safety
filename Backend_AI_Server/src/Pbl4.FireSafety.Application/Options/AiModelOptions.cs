@@ -55,6 +55,12 @@ public sealed class AiModelOptions
     public float HighTempHysteresisReleaseCelsius { get; set; } = 38.0f;
 
     /// <summary>
+    /// Thời gian giữ trạng thái cảnh báo (giây) cho cơ chế chống giật (anti-flapping) giữa T1–T4 và T0:
+    /// khi đang ở mức cảnh báo, chỉ hạ về T0 sau khi có tín hiệu an toàn liên tiếp vượt quá số giây này. Mặc định 5 giây.
+    /// </summary>
+    public int AlertHoldSeconds { get; set; } = 5;
+
+    /// <summary>
     /// Bật cơ chế Hot-Reload: tự động nạp lại model ONNX khi file thay đổi
     /// mà không cần khởi động lại Server (dùng FileSystemWatcher).
     /// </summary>

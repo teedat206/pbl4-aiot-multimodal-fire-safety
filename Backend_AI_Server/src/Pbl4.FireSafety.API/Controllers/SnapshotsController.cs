@@ -1,30 +1,41 @@
 using System.Net;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Options;
 using Pbl4.FireSafety.API.Services;
+using Pbl4.FireSafety.Application.Options;
 
 namespace Pbl4.FireSafety.API.Controllers;
 
 /// <summary>
 /// Proxy ảnh snapshot qua HTTP từ AI Server (GET {AiServer:BaseUrl}/internal/snapshots/{fileName})
-/// về cho Flutter Web / Mobile App. Tuyệt đối không truy cập ổ đĩa local của AI Server.
+/// kèm cache RAM tạm (30 phút) để Flutter Web chỉ cần gọi về 1 domain duy nhất của Backend,
+/// tránh lỗi CORS hoặc mất ảnh khi tunnel AI Server chập chờn.
 /// </summary>
 [ApiController]
 [Route("api/snapshots")]
 public class SnapshotsController : ControllerBase
 {
+    private const int MaxCacheableBytes = 5 * 1024 * 1024; // 5 MB / ảnh
     private readonly IHttpClientFactory _httpClientFactory;
+    private readonly IOptionsMonitor<AiServerOptions> _aiServerOptions;
+    private readonly IMemoryCache _memoryCache;
     private readonly ILogger<SnapshotsController> _logger;
 
     public SnapshotsController(
         IHttpClientFactory httpClientFactory,
+        IOptionsMonitor<AiServerOptions> aiServerOptions,
+        IMemoryCache memoryCache,
         ILogger<SnapshotsController> logger)
     {
         _httpClientFactory = httpClientFactory;
+        _aiServerOptions = aiServerOptions;
+        _memoryCache = memoryCache;
         _logger = logger;
     }
 
     /// <summary>
-    /// Lấy ảnh snapshot theo tên file bằng cách proxy trực tiếp từ AI Server qua HTTP (timeout 5s).
+    /// Lấy ảnh snapshot theo tên file bằng cách đọc từ RAM cache hoặc proxy trực tiếp từ AI Server qua HTTP (timeout 8s).
     /// </summary>
     [HttpGet("{fileName}")]
     public async Task<IActionResult> GetSnapshot([FromRoute] string fileName, CancellationToken ct)
@@ -39,49 +50,68 @@ public class SnapshotsController : ControllerBase
             return BadRequest(new { message = "Tên file snapshot không hợp lệ." });
         }
 
+        var cacheKey = $"snapshot_jpeg:{fileName}";
+        if (_memoryCache.TryGetValue<byte[]>(cacheKey, out var cachedBytes) && cachedBytes is { Length: > 0 })
+        {
+            Response.Headers.CacheControl = "public, max-age=3600";
+            return File(cachedBytes, "image/jpeg");
+        }
+
+        var baseUrl = AiSnapshotHttpClient.NormalizeBaseUrl(_aiServerOptions.CurrentValue.BaseUrl);
+        var encodedName = Uri.EscapeDataString(fileName);
+        var targetUrl = $"{baseUrl}/internal/snapshots/{encodedName}";
+
         try
         {
             var client = _httpClientFactory.CreateClient(AiSnapshotHttpClient.SnapshotProxyClientName);
-            var encodedName = Uri.EscapeDataString(fileName);
 
             using var response = await client.GetAsync(
-                $"internal/snapshots/{encodedName}",
+                targetUrl,
                 HttpCompletionOption.ResponseHeadersRead,
                 ct);
 
             if (response.StatusCode == HttpStatusCode.NotFound)
             {
+                _logger.LogWarning("⚠️ [SNAPSHOT-PROXY] 404 NotFound từ {Url}", targetUrl);
                 return NotFound(new { message = $"Không tìm thấy ảnh snapshot '{fileName}'." });
             }
 
             if (!response.IsSuccessStatusCode)
             {
                 _logger.LogWarning(
-                    "⚠️ [SNAPSHOT-PROXY] AI Server trả mã {StatusCode} khi tải ảnh [{FileName}].",
+                    "⚠️ [SNAPSHOT-PROXY] GET {Url} trả mã lỗi {StatusCode} ({Reason}).",
+                    targetUrl,
                     (int)response.StatusCode,
-                    fileName);
+                    response.ReasonPhrase);
                 return StatusCode((int)response.StatusCode, new { message = "AI Server không thể trả về ảnh snapshot." });
             }
 
-            Response.Headers.CacheControl = "public, max-age=3600";
-            Response.ContentType = "image/jpeg";
-            if (response.Content.Headers.ContentLength.HasValue)
+            var bytes = await response.Content.ReadAsByteArrayAsync(ct);
+            if (bytes.Length > 0 && bytes.Length <= MaxCacheableBytes)
             {
-                Response.ContentLength = response.Content.Headers.ContentLength.Value;
+                _memoryCache.Set(cacheKey, bytes, new MemoryCacheEntryOptions
+                {
+                    SlidingExpiration = TimeSpan.FromMinutes(30),
+                    AbsoluteExpirationRelativeToNow = TimeSpan.FromHours(2)
+                });
             }
 
-            await using var remoteStream = await response.Content.ReadAsStreamAsync(ct);
-            await remoteStream.CopyToAsync(Response.Body, ct);
-            return new EmptyResult();
+            Response.Headers.CacheControl = "public, max-age=3600";
+            return File(bytes, "image/jpeg");
         }
         catch (TaskCanceledException ex) when (!ct.IsCancellationRequested)
         {
-            _logger.LogWarning(ex, "⚠️ [SNAPSHOT-PROXY] Timeout (5s) khi tải ảnh [{FileName}] từ AI Server.", fileName);
+            _logger.LogError(ex, "❌ [SNAPSHOT-PROXY] TIMEOUT (8s) khi tải ảnh từ {Url}.", targetUrl);
             return StatusCode(StatusCodes.Status504GatewayTimeout, new { message = "Hết thời gian chờ phản hồi từ AI Server." });
         }
         catch (HttpRequestException ex)
         {
-            _logger.LogWarning(ex, "⚠️ [SNAPSHOT-PROXY] Lỗi kết nối AI Server khi tải ảnh [{FileName}].", fileName);
+            _logger.LogError(
+                ex,
+                "❌ [SNAPSHOT-PROXY] LỖI KẾT NỐI/DNS/SSL khi tải ảnh từ {Url} | HttpError={HttpError} | Detail={Detail}",
+                targetUrl,
+                ex.HttpRequestError,
+                ex.InnerException?.Message ?? ex.Message);
             return StatusCode(StatusCodes.Status502BadGateway, new { message = "Không thể kết nối tới AI Server." });
         }
     }

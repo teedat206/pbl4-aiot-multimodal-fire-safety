@@ -514,4 +514,33 @@ public class RandomForestServiceTests
         Assert.DoesNotContain("vượt ngưỡng", decDrop, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("vượt mốc", decDrop, StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public void ApplyAlertHold_PreventsT3ToT0Flapping_AndReleasesAfterHoldWindow()
+    {
+        var t0 = new DateTime(2026, 12, 22, 9, 0, 0, DateTimeKind.Utc);
+        var hold = TimeSpan.FromSeconds(5);
+
+        // 1. Đang ở T3 (lúc t0), 2 giây sau có 1 gói T0 thoáng qua -> giữ nguyên T3
+        var transientSafe = new RfAlertLevelResult(0, RfLabel: 0, IsAntiFalseAlarmTriggered: false);
+        var held = RfAlertLevelEvaluator.ApplyAlertHold(transientSafe, activeLevel: 3, lastAlertUtc: t0, nowUtc: t0.AddSeconds(2), holdDuration: hold);
+        Assert.Equal(3, held.Level);
+        Assert.Equal(1, held.RfLabel);
+
+        // 2. Sau đủ 5 giây liên tiếp an toàn -> nhả về T0
+        var released = RfAlertLevelEvaluator.ApplyAlertHold(transientSafe, activeLevel: 3, lastAlertUtc: t0, nowUtc: t0.AddSeconds(5), holdDuration: hold);
+        Assert.Equal(0, released.Level);
+        Assert.Equal(0, released.RfLabel);
+
+        // 3. Nếu là Anti-False-Alarm (ảnh lửa giả, cảm biến bình thường) -> KHÔNG giữ T3, ép ngay T0
+        var antiFalseAlarm = new RfAlertLevelResult(0, RfLabel: 0, IsAntiFalseAlarmTriggered: true);
+        var blocked = RfAlertLevelEvaluator.ApplyAlertHold(antiFalseAlarm, activeLevel: 3, lastAlertUtc: t0, nowUtc: t0.AddSeconds(1), holdDuration: hold);
+        Assert.Equal(0, blocked.Level);
+        Assert.True(blocked.IsAntiFalseAlarmTriggered);
+
+        // 4. Leo thang T3 -> T4 lập tức (không bị trễ)
+        var escalate = new RfAlertLevelResult(4, RfLabel: 1, IsAntiFalseAlarmTriggered: false);
+        var escalated = RfAlertLevelEvaluator.ApplyAlertHold(escalate, activeLevel: 3, lastAlertUtc: t0, nowUtc: t0.AddSeconds(1), holdDuration: hold);
+        Assert.Equal(4, escalated.Level);
+    }
 }

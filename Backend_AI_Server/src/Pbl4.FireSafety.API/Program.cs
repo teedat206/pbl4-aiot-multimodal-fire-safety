@@ -1,3 +1,5 @@
+using Microsoft.AspNetCore.Http.Connections;
+using Microsoft.AspNetCore.HttpOverrides;
 using Pbl4.FireSafety.API.Hubs;
 using Pbl4.FireSafety.API.Services;
 using Pbl4.FireSafety.Application.Contracts.Services;
@@ -29,9 +31,18 @@ try
             .Enrich.WithProperty("Application", "Pbl4.FireSafety.API")
     );
 
-    // ─── Controllers & API ───────────────────────────────────────────────────
+    // ─── Controllers, Cache & API ────────────────────────────────────────────
     builder.Services.AddControllers();
+    builder.Services.AddMemoryCache();
     builder.Services.AddEndpointsApiExplorer();
+
+    // ─── Forwarded Headers cho Cloudflare Quick Tunnel / Reverse Proxy ──────
+    builder.Services.Configure<ForwardedHeadersOptions>(opt =>
+    {
+        opt.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+        opt.KnownIPNetworks.Clear();
+        opt.KnownProxies.Clear();
+    });
     builder.Services.AddSwaggerGen(opt =>
     {
         opt.SwaggerDoc("v1", new()
@@ -65,12 +76,36 @@ try
         ];
     }
 
+    var allowedOriginSet = new HashSet<string>(
+        allowedOrigins.Select(o => o.Trim().TrimEnd('/')),
+        StringComparer.OrdinalIgnoreCase);
+
     builder.Services.AddCors(opt =>
     {
         opt.AddPolicy("Pbl4CorsPolicy", policy =>
         {
             policy
-                .WithOrigins(allowedOrigins)
+                .SetIsOriginAllowed(origin =>
+                {
+                    if (string.IsNullOrWhiteSpace(origin))
+                    {
+                        return false;
+                    }
+
+                    var normalized = origin.Trim().TrimEnd('/');
+                    if (allowedOriginSet.Contains(normalized))
+                    {
+                        return true;
+                    }
+
+                    if (Uri.TryCreate(normalized, UriKind.Absolute, out var uri))
+                    {
+                        return uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
+                               uri.Host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase);
+                    }
+
+                    return false;
+                })
                 .AllowAnyHeader()
                 .AllowAnyMethod()
                 .AllowCredentials();
@@ -81,24 +116,20 @@ try
     builder.Services.Configure<AiServerOptions>(
         builder.Configuration.GetSection(AiServerOptions.SectionName));
 
-    var aiServerBaseUrl = builder.Configuration
-        .GetSection(AiServerOptions.SectionName)["BaseUrl"];
-    if (string.IsNullOrWhiteSpace(aiServerBaseUrl))
-    {
-        aiServerBaseUrl = "http://localhost:8000";
-    }
-    var aiServerBaseUri = new Uri(aiServerBaseUrl.TrimEnd('/') + "/");
+    var aiServerBaseUrl = AiSnapshotHttpClient.NormalizeBaseUrl(
+        builder.Configuration.GetSection(AiServerOptions.SectionName)["BaseUrl"]);
+    var aiServerBaseUri = new Uri(aiServerBaseUrl + "/");
 
     builder.Services.AddHttpClient(AiSnapshotHttpClient.SnapshotProxyClientName, client =>
     {
         client.BaseAddress = aiServerBaseUri;
-        client.Timeout = TimeSpan.FromSeconds(5);
+        client.Timeout = TimeSpan.FromSeconds(8);
     });
 
     builder.Services.AddHttpClient(AiSnapshotHttpClient.SnapshotTriggerClientName, client =>
     {
         client.BaseAddress = aiServerBaseUri;
-        client.Timeout = TimeSpan.FromMilliseconds(2500);
+        client.Timeout = TimeSpan.FromSeconds(7);
     });
 
     builder.Services.AddSingleton<IAiSnapshotClient, AiSnapshotHttpClient>();
@@ -130,6 +161,10 @@ try
     }
 
     // ─── Middleware Pipeline ─────────────────────────────────────────────────
+    // Đọc X-Forwarded-For / X-Forwarded-Proto từ Cloudflare Quick Tunnel.
+    // KHÔNG bật UseHttpsRedirection() vì tunnel nối HTTP tới localhost:5122 (bật sẽ gây redirect loop / hỏng SignalR negotiate).
+    app.UseForwardedHeaders();
+
     // Ghi log mỗi HTTP request vào Serilog (thay thế UseHttpLogging).
     app.UseSerilogRequestLogging(opt =>
     {
@@ -151,11 +186,15 @@ try
     // ─── Endpoints ───────────────────────────────────────────────────────────
     app.MapControllers();
 
-    // SignalR Hub endpoint (BE-07)
-    app.MapHub<FireSafetyHub>("/hubs/firesafety");
+    // SignalR Hub endpoint (BE-07): ưu tiên WebSockets, dự phòng LongPolling (tắt SSE vì Cloudflare Quick Tunnel không ổn định với SSE)
+    app.MapHub<FireSafetyHub>("/hubs/firesafety", opt =>
+    {
+        opt.Transports = HttpTransportType.WebSockets | HttpTransportType.LongPolling;
+    });
 
     app.MapHealthChecks("/health");
 
+    Log.Information("🌐 AiServer:BaseUrl đang áp dụng = {BaseUrl}", aiServerBaseUrl);
     Log.Information("=== Backend khởi động thành công. Đang lắng nghe... ===");
     app.Run();
 }
